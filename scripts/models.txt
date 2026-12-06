@@ -9,6 +9,7 @@ text|gemma3:27b|17|32|Gemma 3 27B (Google): can also read images you upload
 text|huihui_ai/qwen3-abliterated:8b|5.0|16|Qwen3 8B uncensored: fewer refusals, community build
 text|huihui_ai/qwen3-abliterated:14b|9.0|24|Qwen3 14B uncensored: fewer refusals, community build
 text|huihui_ai/qwen3-abliterated:30b|19|32|Qwen3 30B uncensored: fewer refusals, community build
+text|qwen3-coder:30b|19|32|Qwen3 Coder 30B: best for the coding agent (writing, running, fixing code)
 image|x/flux2-klein|5.7|16|FLUX.2 Klein 4B: fast, good at text in images (Apache 2.0)
 image|x/flux2-klein:9b|12|32|FLUX.2 Klein 9B: better quality (non-commercial license)
 image|x/z-image-turbo|13|24|Z-Image Turbo: best for photorealistic images (Apache 2.0)

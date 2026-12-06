@@ -198,6 +198,25 @@ def configure_web_search():
     log(f"Web search: {engine}" + (", on in new chats" if on_by_default else ""))
 
 
+def configure_coding_agent():
+    """Register (or remove) the sandboxed Open Terminal as a machine the model can work on."""
+    coding = os.environ.get("HM_CODING", "on") == "on"
+    url = f"http://127.0.0.1:{os.environ.get('HM_TERMINAL_PORT', '11437')}"
+    workspace = os.environ.get("HM_WORKSPACE", "~/Hearthmind").replace(os.path.expanduser("~"), "~")
+    conns = (call("GET", f"{WEBUI}/api/v1/configs/machines") or {}).get("MACHINE_CONNECTIONS") or []
+    others = [c for c in conns if c.get("id") != "hearthmind"]
+    wanted = others
+    if coding:
+        key = (STATE.parent / ".terminal_api_key").read_text().strip()
+        wanted = others + [{
+            "id": "hearthmind", "name": f"Hearthmind ({workspace})", "enabled": True,
+            "url": url, "path": "/openapi.json", "key": key, "auth_type": "bearer", "config": {},
+        }]
+    if json.dumps(wanted, sort_keys=True) != json.dumps(conns, sort_keys=True):
+        call("POST", f"{WEBUI}/api/v1/configs/machines", {"MACHINE_CONNECTIONS": wanted})
+    log(f"Coding agent: {'works in ' + workspace if coding else 'off'}")
+
+
 def main():
     global token
     try:
@@ -225,6 +244,7 @@ def main():
     if not SYNC:
         configure_voice()
         configure_web_search()
+        configure_coding_agent()
         log("Open WebUI configured")
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(signature)

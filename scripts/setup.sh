@@ -14,6 +14,7 @@ PIPER_VERSION="1.9.0"
 LAMEENC_VERSION="1.9.0"
 FASTER_WHISPER_VERSION="1.2.1"
 CTRANSLATE2_VERSION="4.9.2"   # has the Apple GPU (Metal) backend
+OPEN_TERMINAL_VERSION="0.18.9"
 # Piper voices (path under huggingface.co/rhasspy/piper-voices), one per language the voice service speaks.
 PIPER_VOICES="en/en_US/lessac/medium/en_US-lessac-medium de/de_DE/thorsten/medium/de_DE-thorsten-medium fa/fa_IR/gyro/medium/fa_IR-gyro-medium"
 REPO="k-one-e/hearthmind"
@@ -68,6 +69,9 @@ HM_VOICE="$(pick HM_VOICE on)"
 HM_VOICE_PORT="$(pick HM_VOICE_PORT 11436)"
 if [ "$ram_gb" -ge 16 ]; then def_stt="large-v3-turbo"; else def_stt="small"; fi
 HM_STT_MODEL="$(pick HM_STT_MODEL "$def_stt")"
+HM_CODING="$(pick HM_CODING on)"
+HM_TERMINAL_PORT="$(pick HM_TERMINAL_PORT 11437)"
+HM_WORKSPACE="$(pick HM_WORKSPACE "$HOME/Hearthmind")"
 
 # Interactive model menu. Reads from /dev/tty so it also works with `curl ... | bash`.
 # Skipped when there is no terminal, with HM_NONINTERACTIVE=1, or when HM_*_MODEL is set.
@@ -182,6 +186,7 @@ cat > "$CONFIG" <<EOF
 # HM_IMAGE_MODEL="none" disables image generation.
 # HM_VOICE="off" disables spoken replies; HM_STT_MODEL is the Whisper model for speech recognition.
 # HM_SEARCH="off" disables web search; HM_SEARCH_DEFAULT="off" leaves it switched off in new chats.
+# HM_CODING="off" removes the coding agent; HM_WORKSPACE is the only folder it may change.
 # HM_HTTPS_PROXY is only needed if your network requires a proxy for downloads.
 HM_TEXT_MODEL="$HM_TEXT_MODEL"
 HM_IMAGE_MODEL="$HM_IMAGE_MODEL"
@@ -189,9 +194,12 @@ HM_VOICE="$HM_VOICE"
 HM_STT_MODEL="$HM_STT_MODEL"
 HM_SEARCH="$HM_SEARCH"
 HM_SEARCH_DEFAULT="$HM_SEARCH_DEFAULT"
+HM_CODING="$HM_CODING"
+HM_WORKSPACE="$HM_WORKSPACE"
 HM_WEBUI_PORT="$HM_WEBUI_PORT"
 HM_OLLAMA_PORT="$HM_OLLAMA_PORT"
 HM_VOICE_PORT="$HM_VOICE_PORT"
+HM_TERMINAL_PORT="$HM_TERMINAL_PORT"
 HM_OLLAMA_MODELS="$HM_OLLAMA_MODELS"
 HM_HTTPS_PROXY="$HM_HTTPS_PROXY"
 EOF
@@ -199,18 +207,20 @@ info "Text model:  $HM_TEXT_MODEL"
 info "Image model: $HM_IMAGE_MODEL"
 info "Voice:       speech recognition $HM_STT_MODEL, spoken replies $HM_VOICE (English / German / Persian)"
 info "Web search:  $HM_SEARCH_ENGINE$([ "$HM_SEARCH_ENGINE" != off ] && [ "$HM_SEARCH_DEFAULT" = on ] && echo ", on in new chats")"
+info "Coding:      $([ "$HM_CODING" = on ] && echo "agent works in $HM_WORKSPACE (sandboxed)" || echo off)"
 info "Chat:        http://127.0.0.1:$HM_WEBUI_PORT   (Ollama on port $HM_OLLAMA_PORT)"
 
 if [ -n "$HM_HTTPS_PROXY" ]; then export HTTPS_PROXY="$HM_HTTPS_PROXY" HTTP_PROXY="$HM_HTTPS_PROXY"; fi
 export NO_PROXY="localhost,127.0.0.1" no_proxy="localhost,127.0.0.1"
 
 our_pids() {
-  for a in ollama webui voice; do
+  for a in ollama webui voice terminal; do
     { launchctl print "gui/$UID_NUM/$AGENT_PREFIX.$a" 2>/dev/null || true; } | awk '$1 == "pid" {print $3}'
   done
 }
 mine="$(our_pids)"
 ports=("$HM_WEBUI_PORT" "$HM_OLLAMA_PORT"); [ "$HM_VOICE" = on ] && ports+=("$HM_VOICE_PORT")
+[ "$HM_CODING" = on ] && ports+=("$HM_TERMINAL_PORT")
 for p in "${ports[@]}"; do
   pid="$(lsof -tnP -iTCP:"$p" -sTCP:LISTEN 2>/dev/null | head -1 || true)"
   if [ -n "$pid" ] && ! grep -qx "$pid" <<<"$mine"; then
@@ -291,14 +301,30 @@ if [ "$HM_VOICE" = on ]; then
   done
 fi
 
+# --- 5c. Coding agent: Open Terminal (terminal + files) inside macOS's sandbox ------------
+if [ "$HM_CODING" = on ]; then
+  say "Setting up the coding agent"
+  OT="$HM_HOME/tools/open-terminal/bin/python"
+  current_ot="$("$OT" -c 'import importlib.metadata as m; print(m.version("open-terminal"))' 2>/dev/null || true)"
+  if [ "$current_ot" != "$OPEN_TERMINAL_VERSION" ]; then
+    info "Installing Open Terminal $OPEN_TERMINAL_VERSION"
+    nice -n 10 "$UV" tool install --force --python "$PYTHON_VERSION" "open-terminal==$OPEN_TERMINAL_VERSION" 2>&1 \
+      | grep -v -e 'is not on your PATH' -e '^ [+-] ' | tail -1
+  fi
+  mkdir -p "$HM_WORKSPACE"
+  info "Workspace: $HM_WORKSPACE (the only folder the agent can change)"
+fi
+
 # --- 6. Runtime scripts -----------------------------------------------------------
 say "Installing background services"
-for f in env.sh run-ollama.sh run-webui.sh run-voice.sh run-sync.sh start-services.sh; do
+for f in env.sh run-ollama.sh run-webui.sh run-voice.sh run-sync.sh run-terminal.sh start-services.sh; do
   install -m 755 "$SRC/runtime/$f" "$HM_HOME/bin/$f"
 done
 install -m 644 "$SRC/runtime/voice_server.py" "$HM_HOME/bin/voice_server.py"
+install -m 644 "$SRC/runtime/agent-sandbox.sb" "$HM_HOME/bin/agent-sandbox.sb"
 install -m 644 "$SRC/scripts/configure.py" "$HM_HOME/bin/configure.py"
 [ -f "$HM_HOME/data/.webui_secret_key" ] || (umask 077; openssl rand -hex 32 > "$HM_HOME/data/.webui_secret_key")
+[ -f "$HM_HOME/data/.terminal_api_key" ] || (umask 077; openssl rand -hex 32 > "$HM_HOME/data/.terminal_api_key")
 
 write_agent() { # label script logfile
   cat > "$AGENTS_DIR/$1.plist" <<EOF
@@ -351,6 +377,14 @@ else
   rm -f "$AGENTS_DIR/$AGENT_PREFIX.voice.plist"
 fi
 
+if [ "$HM_CODING" = on ]; then
+  write_agent "$AGENT_PREFIX.terminal" run-terminal.sh terminal.log
+  reload_agent "$AGENT_PREFIX.terminal"
+else
+  launchctl bootout "gui/$UID_NUM/$AGENT_PREFIX.terminal" 2>/dev/null || true
+  rm -f "$AGENTS_DIR/$AGENT_PREFIX.terminal.plist"
+fi
+
 reload_agent "$AGENT_PREFIX.ollama"
 for _ in $(seq 1 60); do curl -s --noproxy '*' -m 2 "http://127.0.0.1:$HM_OLLAMA_PORT/api/version" >/dev/null && break; sleep 1; done
 curl -s --noproxy '*' -m 2 "http://127.0.0.1:$HM_OLLAMA_PORT/api/version" >/dev/null \
@@ -391,11 +425,19 @@ if [ "$HM_VOICE" = on ]; then
   info "Voice service is running"
 fi
 
+if [ "$HM_CODING" = on ]; then
+  for _ in $(seq 1 60); do curl -s --noproxy '*' -m 2 -o /dev/null "http://127.0.0.1:$HM_TERMINAL_PORT/openapi.json" && break; sleep 1; done
+  curl -s --noproxy '*' -m 2 -o /dev/null "http://127.0.0.1:$HM_TERMINAL_PORT/openapi.json" \
+    || die "The coding agent's terminal did not start. See $HM_LOGS/terminal.log"
+  info "Coding agent terminal is running"
+fi
+
 say "Configuring Open WebUI"
 export HM_HOME
 HM_WEBUI_PORT="$HM_WEBUI_PORT" HM_OLLAMA_PORT="$HM_OLLAMA_PORT" HM_TEXT_MODEL="$HM_TEXT_MODEL" \
 HM_IMAGE_MODEL="$HM_IMAGE_MODEL" HM_VOICE="$HM_VOICE" HM_VOICE_PORT="$HM_VOICE_PORT" HM_STT_MODEL="$HM_STT_MODEL" \
 HM_SEARCH_ENGINE="$HM_SEARCH_ENGINE" HM_SEARCH_DEFAULT="$HM_SEARCH_DEFAULT" HM_TAVILY_KEY_FILE="$TAVILY_KEY_FILE" \
+HM_CODING="$HM_CODING" HM_TERMINAL_PORT="$HM_TERMINAL_PORT" HM_WORKSPACE="$HM_WORKSPACE" \
   "$WEBUI_PY" "$HM_HOME/bin/configure.py"
 
 # From now on, react to models added or removed in the app.

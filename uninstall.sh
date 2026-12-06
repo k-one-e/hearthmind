@@ -22,7 +22,7 @@ fi
 
 say "Stopping Hearthmind"
 osascript -e 'tell application "Hearthmind" to quit' >/dev/null 2>&1 || true
-for a in sync webui voice ollama; do
+for a in sync webui voice terminal ollama; do
   launchctl bootout "gui/$(id -u)/$AGENT_PREFIX.$a" 2>/dev/null || true
   rm -f "$HOME/Library/LaunchAgents/$AGENT_PREFIX.$a.plist"
 done
@@ -47,3 +47,4 @@ fi
 echo
 echo "Models were kept in $models_dir ($(du -sh "$models_dir" 2>/dev/null | cut -f1 || echo '?'))."
 echo "To delete them too:  rm -rf \"$models_dir\""
+if [ -d "$HOME/Hearthmind" ]; then echo "Your coding projects in ~/Hearthmind were kept."; fi

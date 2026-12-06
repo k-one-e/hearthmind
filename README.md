@@ -23,6 +23,7 @@ That's it. The installer asks which **text model** and **image model** you want,
 - **Talk:** click the **Voice mode** button (the sound-wave icon next to the message box) and just speak. Hearthmind understands and answers in **English, German and Persian**, detecting the language automatically. The first time, macOS asks for microphone access. The microphone button next to it turns speech into text without starting a conversation.
 - **Images:** click **+** → **Integrations** → turn on **Image**, then describe the picture.
 - **Web search & research:** on by default in new chats (**+** → **Integrations** → **Web Search**). The model searches the web, opens and reads pages, searches again if needed, and answers with links to its sources. Ask things like "research the pros and cons of …" for a multi-step answer.
+- **Coding agent:** click the **Machine** button next to **+** and choose **Hearthmind (~/Hearthmind)**. The model can then write files, run commands, install packages and run tests in your `~/Hearthmind` folder, for example "create a small Flask app with tests, run the tests and fix anything that fails". `qwen3-coder:30b` (pick it in the installer's menu) is the best model for this.
 - **More models:** click the model name, type a name from [ollama.com/search](https://ollama.com/search) (e.g. `gemma3:12b`) and choose **Pull … from Ollama.com**. Image models work too: within 30 seconds Hearthmind hides them from the chat menu and offers them under the **Image** switch. If you delete the default text or image model, it switches to another installed one and remembers that for future installer runs.
 
 Closing the window doesn't stop anything. The services start automatically at login and stay ready in the background, using almost no memory until you chat.
@@ -35,8 +36,9 @@ Closing the window doesn't stop anything. The services start automatically at lo
 | **Open WebUI** `0.13.5` | Chat interface, history, settings | `~/Library/Application Support/Hearthmind/tools` |
 | **Ollama** `0.32.5` | Runs the models on the Mac's GPU | `~/Library/Application Support/Hearthmind/ollama` |
 | **Voice service** | Speech recognition (Whisper large-v3-turbo on the Apple GPU) and spoken replies (Piper voices for English, German, Persian) | `~/Library/Application Support/Hearthmind/{tools/piper-tts,voices}` |
+| **Open Terminal** `0.18.9` | The coding agent's terminal and file access, inside macOS's sandbox | `~/Library/Application Support/Hearthmind/tools/open-terminal`; projects in `~/Hearthmind` |
 | **uv** + Python 3.11 | Installs and runs Open WebUI | `~/Library/Application Support/Hearthmind/{bin,python}` |
-| 4 launch agents | Start Ollama, Open WebUI and the voice service at login; a fourth keeps Open WebUI in step with models you add or remove (every 30 s) | `~/Library/LaunchAgents/io.github.k-one-e.hearthmind.*` |
+| 5 launch agents | Start Ollama, Open WebUI, the voice service and the coding agent's terminal at login; a fifth keeps Open WebUI in step with models you add or remove (every 30 s) | `~/Library/LaunchAgents/io.github.k-one-e.hearthmind.*` |
 | Models | Text + image models | `~/.ollama/models` (shared with other Ollama installs) |
 
 Everything is installed for your user only: no `sudo`, no Homebrew, no changes to your shell. Both servers listen on `127.0.0.1` only, so nothing is reachable from your network.
@@ -82,9 +84,12 @@ Settings live in `~/Library/Application Support/Hearthmind/config.env`. Edit the
 | `HM_STT_MODEL` | `large-v3-turbo` (`small` under 16 GB) | Whisper model for speech recognition |
 | `HM_SEARCH` | `auto` | Web search: Tavily if a key is saved, otherwise DuckDuckGo; `off` disables it |
 | `HM_SEARCH_DEFAULT` | `on` | Web search switched on in new chats |
+| `HM_CODING` | `on` | The coding agent (Machine button); `off` removes it |
+| `HM_WORKSPACE` | `~/Hearthmind` | The only folder the coding agent may change |
 | `HM_WEBUI_PORT` | `8765` | Chat server port |
 | `HM_OLLAMA_PORT` | `11435` | Ollama port (separate from a regular Ollama on 11434) |
 | `HM_VOICE_PORT` | `11436` | Voice service port |
+| `HM_TERMINAL_PORT` | `11437` | Coding agent terminal port |
 | `HM_OLLAMA_MODELS` | `~/.ollama/models` | Where models are stored |
 | `HM_HTTPS_PROXY` | empty | Proxy for downloads, if your network needs one |
 
@@ -114,6 +119,7 @@ Add `-s -- --all` after `bash` to delete your chats and settings too. Models are
 - **Why Ollama 0.32.5?** Ollama removed its experimental image generation in 0.32.6 and plans to bring it back on a new engine ([ollama/ollama#18863](https://github.com/ollama/ollama/issues/18863)). Hearthmind pins 0.32.5 and runs its own copy, so a regular Ollama install on the same Mac is unaffected. The pin will move once image generation returns upstream.
 - **Web search** is the one feature that goes online: search queries go to Tavily (with your free API key from [app.tavily.com](https://app.tavily.com), 1,000 searches a month) or DuckDuckGo, and the model opens result pages from your Mac. The installer asks for the key once; DuckDuckGo needs none but is often rate-limited or blocked, especially on company networks. To add or change the key later, run the installer with `HM_TAVILY_API_KEY=tvly-…` in front of `bash`. The key is stored in `~/Library/Application Support/Hearthmind/data/.tavily_api_key`, readable only by you.
 - **Voice service:** a small built-in server ([`runtime/voice_server.py`](runtime/voice_server.py)) that offers OpenAI-style speech endpoints to Open WebUI. Speech recognition runs faster-whisper on the Apple GPU (about 2 s per sentence on an M4 Pro, versus about 8 s on the CPU). Spoken replies use Piper and pick the voice from each sentence's language (Persian script, German, otherwise English). The Whisper model unloads after 30 minutes without use.
+- **Coding agent safety:** the agent runs commands on its own, so its terminal ([Open Terminal](https://github.com/open-webui/open-terminal)) runs inside macOS's sandbox ([`runtime/agent-sandbox.sb`](runtime/agent-sandbox.sb)). It can read the system and most of your files, but it can **only change files in `~/Hearthmind`** (plus cache and temp folders), and it can't read secrets such as `~/.ssh`, `~/.aws`, `~/.config`, keychains, browser profiles or Hearthmind's own data. It has internet access to install packages. Desktop control, browser automation and third-party agent programs are switched off. It gets Hearthmind's Python 3.11 and `uv`; `git` and other developer tools need Apple's Command Line Tools (`xcode-select --install`).
 - **No login:** the chat has a single local user and no password. Anyone using your macOS account can open it.
 - **Model licenses:** each model has its own license. For example, `x/flux2-klein:9b` is non-commercial; the 4B version and `x/z-image-turbo` are Apache 2.0.
 

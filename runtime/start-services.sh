@@ -4,7 +4,7 @@
 # shellcheck source=runtime/env.sh
 . "$(dirname "$0")/env.sh"
 uid="$(id -u)"
-for a in ollama webui voice; do
+for a in ollama webui voice terminal; do
   label="$AGENT_PREFIX.$a"
   [ -f "$HOME/Library/LaunchAgents/$label.plist" ] || continue
   if ! launchctl print "gui/$uid/$label" >/dev/null 2>&1; then

@@ -1,0 +1,43 @@
+;; Hearthmind coding agent sandbox (macOS sandbox-exec / Seatbelt).
+;; The agent may read the system and most of your files, but may only write inside its
+;; workspace, its own state folder and the usual cache/temp folders, and can't read secrets.
+;; Parameters: HOME, WORKSPACE, STATE (passed with sandbox-exec -D NAME=value).
+(version 1)
+(allow default)
+
+;; Writes inside your home folder are blocked ...
+(deny file-write* (subpath (param "HOME")))
+;; ... except for these.
+(allow file-write*
+  (subpath (param "WORKSPACE"))
+  (subpath (param "STATE"))
+  (subpath (string-append (param "HOME") "/.cache"))
+  (subpath (string-append (param "HOME") "/.npm"))
+  (subpath (string-append (param "HOME") "/.cargo"))
+  (subpath (string-append (param "HOME") "/.rustup"))
+  (subpath (string-append (param "HOME") "/go"))
+  (subpath (string-append (param "HOME") "/Library/Caches")))
+
+;; Secrets and private data can't be read at all.
+(deny file-read* file-write*
+  (subpath (string-append (param "HOME") "/.ssh"))
+  (subpath (string-append (param "HOME") "/.gnupg"))
+  (subpath (string-append (param "HOME") "/.aws"))
+  (subpath (string-append (param "HOME") "/.azure"))
+  (subpath (string-append (param "HOME") "/.kube"))
+  (subpath (string-append (param "HOME") "/.docker"))
+  (subpath (string-append (param "HOME") "/.config"))
+  (subpath (string-append (param "HOME") "/.password-store"))
+  (literal (string-append (param "HOME") "/.netrc"))
+  (literal (string-append (param "HOME") "/.git-credentials"))
+  (literal (string-append (param "HOME") "/.zsh_history"))
+  (literal (string-append (param "HOME") "/.bash_history"))
+  (subpath (string-append (param "HOME") "/Library/Keychains"))
+  (subpath (string-append (param "HOME") "/Library/Cookies"))
+  (subpath (string-append (param "HOME") "/Library/Mail"))
+  (subpath (string-append (param "HOME") "/Library/Messages"))
+  (subpath (string-append (param "HOME") "/Library/Application Support/Google"))
+  (subpath (string-append (param "HOME") "/Library/Application Support/BraveSoftware"))
+  (subpath (string-append (param "HOME") "/Library/Application Support/Firefox"))
+  (subpath (string-append (param "HOME") "/Library/Application Support/Microsoft Edge"))
+  (subpath (string-append (param "HOME") "/Library/Application Support/Hearthmind/data")))
