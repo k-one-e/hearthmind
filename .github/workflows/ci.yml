@@ -15,7 +15,7 @@ jobs:
       - name: shellcheck
         run: shellcheck -x install.sh uninstall.sh scripts/setup.sh runtime/*.sh app/build.sh
       - name: python syntax
-        run: python3 -m py_compile scripts/configure.py scripts/patch-open-terminal.py runtime/voice_server.py
+        run: python3 -m py_compile scripts/configure.py scripts/patch-open-terminal.py scripts/patch-open-webui.py runtime/voice_server.py
 
   build-app:
     runs-on: macos-15

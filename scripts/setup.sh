@@ -278,6 +278,8 @@ if [ "$current_webui" != "$OPENWEBUI_VERSION" ]; then
 else
   info "Open WebUI $OPENWEBUI_VERSION already installed"
 fi
+# Small fixes, e.g. recovering tool calls that models write as text (see the script).
+"$WEBUI_PY" "$SRC/scripts/patch-open-webui.py" || warn "Some Open WebUI fixes could not be applied (it still works)."
 
 # --- 5. Ollama ----------------------------------------------------------------
 OLLAMA="$HM_HOME/ollama/ollama"
