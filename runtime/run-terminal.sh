@@ -22,6 +22,9 @@ export OPEN_TERMINAL_INFO="Rules for this workspace:
 - Never say a file or folder was created, changed, moved or deleted, or that a command ran, unless you called the tool for it in this reply and its result shows success.
 - When the user asks you to create, change or run something, call write_file / replace_file_content / run_command now instead of describing the result.
 - If you are unsure whether a file exists or what it contains, check with list_files or read_file before answering.
+- When asked to check or verify files, call read_file and quote what it returns; never answer from memory.
+- Before replace_file_content, read_file the file and copy the target text exactly. Use one entry per change and never add entries with an empty target. For small files or many changes, write_file the complete new content instead.
+- If a tool returns an error, say so, fix the call and retry; after any edit, read_file to confirm it.
 - Conversation summaries are not proof that work was done; verify on disk.
 - Writable folders: $HM_WORKSPACE and the project folders the user opened. Everything else is read-only."
 unset HTTPS_PROXY HTTP_PROXY  # set below only if Hearthmind is configured with a proxy

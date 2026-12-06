@@ -340,6 +340,19 @@ if [ "$HM_CODING" = on ]; then
     nice -n 10 "$UV" tool install --force --python "$PYTHON_VERSION" "open-terminal==$OPEN_TERMINAL_VERSION" 2>&1 \
       | grep -v -e 'is not on your PATH' -e '^ [+-] ' | tail -1
   fi
+  # Local models often pad replace_file_content with empty {target:"", replacement:""} entries; an
+  # empty target "matches" everywhere, so Open Terminal rejected the whole edit. Skip such no-op entries.
+  "$OT" - <<'PY' || warn "Could not patch Open Terminal's file editing (edits still work, just stricter)."
+import pathlib, open_terminal
+p = pathlib.Path(open_terminal.__file__).with_name("main.py")
+s = p.read_text()
+old = "    for chunk in request.replacements:\n"
+new = old + "        if not chunk.target or chunk.target == chunk.replacement:\n            continue  # hearthmind: skip empty/no-op entries\n"
+if "hearthmind: skip empty" not in s:
+    if s.count(old) != 1:
+        raise SystemExit(1)
+    p.write_text(s.replace(old, new))
+PY
   mkdir -p "$HM_WORKSPACE"
   info "Workspace: $HM_WORKSPACE (the only folder the agent can change)"
 fi
