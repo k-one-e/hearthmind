@@ -77,6 +77,12 @@ HM_WORKSPACE="$(pick HM_WORKSPACE "$HOME/Hearthmind")"
 HM_APPROVALS="$(pick HM_APPROVALS auto)"
 HM_EDITOR="$(pick HM_EDITOR on)"
 HM_EDITOR_PORT="$(pick HM_EDITOR_PORT 11438)"
+# How much text the model sees at once (tokens). Larger needs more memory; chats are compacted near the limit.
+if   [ "$ram_gb" -ge 32 ]; then def_ctx=40960
+elif [ "$ram_gb" -ge 16 ]; then def_ctx=32768
+else                            def_ctx=16384
+fi
+HM_CONTEXT_LENGTH="$(pick HM_CONTEXT_LENGTH "$def_ctx")"
 
 # Interactive model menu. Reads from /dev/tty so it also works with `curl ... | bash`.
 # Skipped when there is no terminal, with HM_NONINTERACTIVE=1, or when HM_*_MODEL is set.
@@ -194,6 +200,7 @@ cat > "$CONFIG" <<EOF
 # HM_CODING="off" removes the coding agent; HM_WORKSPACE is the only folder it may change.
 # HM_APPROVALS="auto" asks before risky tool calls (switchable per chat in the + menu); "off" never asks.
 # HM_EDITOR="off" removes the VS Code editor shown next to the chat.
+# HM_CONTEXT_LENGTH is how many tokens the model sees at once; long chats are summarized near that limit.
 # HM_HTTPS_PROXY is only needed if your network requires a proxy for downloads.
 HM_TEXT_MODEL="$HM_TEXT_MODEL"
 HM_IMAGE_MODEL="$HM_IMAGE_MODEL"
@@ -205,6 +212,7 @@ HM_CODING="$HM_CODING"
 HM_WORKSPACE="$HM_WORKSPACE"
 HM_APPROVALS="$HM_APPROVALS"
 HM_EDITOR="$HM_EDITOR"
+HM_CONTEXT_LENGTH="$HM_CONTEXT_LENGTH"
 HM_WEBUI_PORT="$HM_WEBUI_PORT"
 HM_OLLAMA_PORT="$HM_OLLAMA_PORT"
 HM_VOICE_PORT="$HM_VOICE_PORT"
@@ -493,6 +501,7 @@ HM_WEBUI_PORT="$HM_WEBUI_PORT" HM_OLLAMA_PORT="$HM_OLLAMA_PORT" HM_TEXT_MODEL="$
 HM_IMAGE_MODEL="$HM_IMAGE_MODEL" HM_VOICE="$HM_VOICE" HM_VOICE_PORT="$HM_VOICE_PORT" HM_STT_MODEL="$HM_STT_MODEL" \
 HM_SEARCH_ENGINE="$HM_SEARCH_ENGINE" HM_SEARCH_DEFAULT="$HM_SEARCH_DEFAULT" HM_TAVILY_KEY_FILE="$TAVILY_KEY_FILE" \
 HM_CODING="$HM_CODING" HM_TERMINAL_PORT="$HM_TERMINAL_PORT" HM_WORKSPACE="$HM_WORKSPACE" HM_APPROVALS="$HM_APPROVALS" \
+HM_CONTEXT_LENGTH="$HM_CONTEXT_LENGTH" \
   "$WEBUI_PY" "$HM_HOME/bin/configure.py"
 
 # From now on, react to models added or removed in the app.

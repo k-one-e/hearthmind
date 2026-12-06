@@ -233,6 +233,30 @@ def configure_tool_approvals():
     log(f"Tool approvals: {'ask before risky actions' if mode == 'auto' else 'off'}")
 
 
+def configure_context():
+    """Keep long chats within the model's context window (see HM_CONTEXT_LENGTH)."""
+    ctx = int(os.environ.get("HM_CONTEXT_LENGTH") or 32768)
+    threshold = int(ctx * 0.6)  # leave room for the reply, the system prompt and tool definitions
+    cfg = call("GET", f"{WEBUI}/api/v1/chats/config")
+    want = dict(cfg)
+    want.update(
+        ENABLE_CONTEXT_COMPACTION=True,          # summarize older messages near the limit
+        CONTEXT_COMPACTION_TOKEN_THRESHOLD=threshold,
+        CONTEXT_COMPACTION_TOKEN_CAP=threshold,
+        CONTEXT_COMPACTION_RETENTION_PERCENTAGE=40,
+    )
+    if want != cfg:
+        call("POST", f"{WEBUI}/api/v1/chats/config", want)
+
+    # One huge tool result (a big file, a long log, a web page) is cut, with a note for the model.
+    max_chars = threshold  # about a quarter of the window, at ~4 characters per token
+    admin = call("GET", f"{WEBUI}/api/v1/auths/admin/config")
+    if admin.get("TOOL_OUTPUT_MAX_CHARS") != max_chars:
+        admin["TOOL_OUTPUT_MAX_CHARS"] = max_chars
+        call("POST", f"{WEBUI}/api/v1/auths/admin/config", admin)
+    log(f"Context: {ctx} tokens, long chats summarized from {threshold}, tool results up to {max_chars} characters")
+
+
 def main():
     global token
     try:
@@ -262,6 +286,7 @@ def main():
         configure_web_search()
         configure_coding_agent()
         configure_tool_approvals()
+        configure_context()
         log("Open WebUI configured")
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(signature)

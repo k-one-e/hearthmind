@@ -92,6 +92,7 @@ Settings live in `~/Library/Application Support/Hearthmind/config.env`. Edit the
 | `HM_WORKSPACE` | `~/Hearthmind` | The only folder the coding agent may change |
 | `HM_APPROVALS` | `auto` | Ask before risky tool calls (the model flags them); `off` never asks |
 | `HM_EDITOR` | `on` | VS Code (code-server) next to the chat; `off` removes it |
+| `HM_CONTEXT_LENGTH` | by memory (40960 at 32 GB+, 32768 at 16 GB+, else 16384) | Tokens the model sees at once. Long chats are summarized automatically at 60 % of it, and single tool results are cut to fit |
 | `HM_WEBUI_PORT` | `8765` | Chat server port |
 | `HM_OLLAMA_PORT` | `11435` | Ollama port (separate from a regular Ollama on 11434) |
 | `HM_VOICE_PORT` | `11436` | Voice service port |
@@ -118,6 +119,7 @@ Add `-s -- --all` after `bash` to delete your chats and settings too. Models are
 
 - **The app says the chat server couldn't start:** look at `~/Library/Logs/Hearthmind/webui.log` and `ollama.log`, then press ⌘R in the app.
 - **Voice mode doesn't hear you:** allow the microphone for Hearthmind in **System Settings → Privacy & Security → Microphone**. Speech problems are logged in `~/Library/Logs/Hearthmind/voice.log`.
+- **"request exceeds the available context size":** the conversation got longer than the model can see at once. Hearthmind summarizes long chats automatically and cuts oversized tool results, so this should be rare; if it happens, start a new chat, or raise `HM_CONTEXT_LENGTH` (needs more memory; each model has its own maximum, e.g. 40960 for Qwen3, 262144 for Qwen3 Coder).
 - **Downloads fail on a company network:** install with `HM_HTTPS_PROXY=http://proxy:port`.
 - **A port is already in use:** install with `HM_WEBUI_PORT=…` or `HM_OLLAMA_PORT=…`.
 
