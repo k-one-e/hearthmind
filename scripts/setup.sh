@@ -59,6 +59,75 @@ HM_OLLAMA_PORT="$(pick HM_OLLAMA_PORT 11435)"
 HM_OLLAMA_MODELS="$(pick HM_OLLAMA_MODELS "$HOME/.ollama/models")"
 HM_HTTPS_PROXY="$(pick HM_HTTPS_PROXY "${HTTPS_PROXY:-${https_proxy:-}}")"
 
+# Interactive model menu. Reads from /dev/tty so it also works with `curl ... | bash`.
+# Skipped when there is no terminal, with HM_NONINTERACTIVE=1, or when HM_*_MODEL is set.
+CATALOG="$SRC/scripts/models.txt"
+can_ask() { [ -z "${HM_NONINTERACTIVE:-}" ] && { : </dev/tty; } 2>/dev/null; }
+model_size() { awk -F'|' -v n="$1" '$2 == n {print $3}' "$CATALOG"; }
+
+choose_model() { # kind current title -> sets CHOSEN
+  local kind="$1" current="$2" title="$3" names=() sizes=() descs=() k name size mem desc i ans tag
+  while IFS='|' read -r k name size mem desc; do
+    case "$k" in "$kind") ;; *) continue ;; esac
+    [ "$mem" -le "$ram_gb" ] || continue
+    names+=("$name"); sizes+=("$size"); descs+=("$desc")
+  done < "$CATALOG"
+  {
+    printf '\n  \033[1m%s\033[0m  (models that fit %s GB of memory)\n' "$title" "$ram_gb"
+    for i in "${!names[@]}"; do
+      tag=""; [ "${names[$i]}" = "$current" ] && tag="  \033[1;32m<- Enter\033[0m"
+      if [ "${names[$i]}" = none ]; then size="";
+      else size="${sizes[$i]} GB"; fi
+      printf '   %2d) %-34s %7s  %s%b\n' "$((i + 1))" "${names[$i]}" "$size" "${descs[$i]}" "$tag"
+    done
+    printf '    c) Another model from ollama.com/search\n'
+    case " ${names[*]} " in *" $current "*) ;; *) printf '    Enter keeps: %s\n' "$current" ;; esac
+  } >/dev/tty
+  while true; do
+    printf '  Choice [Enter = %s]: ' "$current" >/dev/tty
+    IFS= read -r ans </dev/tty || ans=""
+    if [ -z "$ans" ]; then CHOSEN="$current"; return; fi
+    if [[ "$ans" =~ ^[0-9]+$ ]] && [ "$ans" -ge 1 ] && [ "$ans" -le "${#names[@]}" ]; then
+      CHOSEN="${names[$((ans - 1))]}"; return
+    fi
+    if [ "$ans" = c ] || [ "$ans" = C ]; then
+      printf '  Model name (e.g. gemma3:4b): ' >/dev/tty
+      IFS= read -r ans </dev/tty || ans=""
+      if [[ "$ans" =~ ^[A-Za-z0-9._/:-]+$ ]]; then CHOSEN="$ans"; return; fi
+    fi
+    printf '  Please enter a number from the list, c, or just Enter.\n' >/dev/tty
+  done
+}
+
+if can_ask; then
+  say "Choose your models"
+  info "You can add more models later from the model menu in the app."
+  if [ -z "$(printenv HM_TEXT_MODEL || true)" ]; then
+    choose_model text "$HM_TEXT_MODEL" "Text model (for chatting)"; HM_TEXT_MODEL="$CHOSEN"
+  fi
+  if [ -z "$(printenv HM_IMAGE_MODEL || true)" ]; then
+    choose_model image "$HM_IMAGE_MODEL" "Image model (for generating pictures)"; HM_IMAGE_MODEL="$CHOSEN"
+  fi
+fi
+
+# Make sure the models that still need downloading fit on the disk.
+manifest_path() { # ollama model name -> manifest file
+  local n="$1" tag="latest" ns="library" repo
+  case "$n" in *:*) tag="${n##*:}"; n="${n%:*}" ;; esac
+  case "$n" in */*) ns="${n%%/*}"; repo="${n#*/}" ;; *) repo="$n" ;; esac
+  echo "$HM_OLLAMA_MODELS/manifests/registry.ollama.ai/$ns/$repo/$tag"
+}
+need_gb=0
+for m in "$HM_TEXT_MODEL" "$HM_IMAGE_MODEL"; do
+  [ "$m" = none ] && continue
+  [ -f "$(manifest_path "$m")" ] && continue
+  s="$(model_size "$m")"; s="${s:-0}"; need_gb=$(( need_gb + ${s%.*} + 1 ))
+done
+free_gb="$(df -g "$HOME" | awk 'NR==2 {print $4}')"
+if [ $(( need_gb + 5 )) -gt "$free_gb" ]; then
+  die "The chosen models need about ${need_gb} GB, but only ${free_gb} GB is free. Free up space or pick smaller models."
+fi
+
 cat > "$CONFIG" <<EOF
 # Hearthmind configuration. Edit, then re-run the installer to apply.
 # HM_IMAGE_MODEL="none" disables image generation.

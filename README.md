@@ -12,7 +12,7 @@ Open **Terminal** and paste:
 curl -fsSL https://raw.githubusercontent.com/k-one-e/hearthmind/main/install.sh | bash
 ```
 
-That's it. The installer sets up everything, starts it, and opens **Hearthmind**. The first install downloads roughly 15–30 GB (models), so it takes a while; re-running it later is quick and keeps your chats.
+That's it. The installer asks which **text model** and **image model** you want, then sets up everything, starts it, and opens **Hearthmind**. Downloading the models takes a while the first time (about 5–35 GB, depending on your choice). Re-running it later is quick and keeps your chats.
 
 **Requirements:** Apple Silicon Mac (M1 or newer), macOS 14+, 16 GB+ memory recommended, and enough free disk space for the models.
 
@@ -38,16 +38,29 @@ Closing the window doesn't stop anything. The services start automatically at lo
 
 Everything is installed for your user only: no `sudo`, no Homebrew, no changes to your shell. Both servers listen on `127.0.0.1` only, so nothing is reachable from your network.
 
-### Models chosen for your Mac
+### Choosing models
 
-| Memory | Text model | Image model |
+The installer shows a menu with the models that fit your Mac's memory, their download sizes, and a recommendation (press Enter to accept it):
+
+```
+  Text model (for chatting)  (models that fit 48 GB of memory)
+    1) qwen3:4b                            2.5 GB  Qwen3 4B: small and quick
+    ...
+    4) qwen3:30b                            19 GB  Qwen3 30B: best quality, fast (mixture of experts)  <- Enter
+    ...
+    c) Another model from ollama.com/search
+```
+
+Each later run asks again, with your current choice as the default. Switching models doesn't delete the old ones; remove them in the app under **Admin Panel → Settings → Models**. The installer checks that there's enough free disk space first. The menu entries live in [`scripts/models.txt`](scripts/models.txt).
+
+| Memory | Recommended text model | Recommended image model |
 |---|---|---|
 | 32 GB+ | `qwen3:30b` | `x/flux2-klein:9b` |
 | 24 GB | `qwen3:14b` | `x/flux2-klein` (4B) |
 | 16 GB | `qwen3:8b` | `x/flux2-klein` (4B) |
 | < 16 GB | `qwen3:4b` | none |
 
-Choose your own when installing:
+**Unattended installs** (no questions): set the models directly, or use `HM_NONINTERACTIVE=1` to accept the recommendations.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/k-one-e/hearthmind/main/install.sh \
@@ -67,7 +80,7 @@ Settings live in `~/Library/Application Support/Hearthmind/config.env`. Edit the
 | `HM_OLLAMA_MODELS` | `~/.ollama/models` | Where models are stored |
 | `HM_HTTPS_PROXY` | empty | Proxy for downloads, if your network needs one |
 
-Other installer switches: `HEARTHMIND_REF=<tag or branch>` installs a specific version, `HM_BUILD_APP=1` builds the app from source (needs Xcode), and `HM_NO_OPEN=1` doesn't open the app at the end.
+Other installer switches: `HM_NONINTERACTIVE=1` skips the model menu, `HEARTHMIND_REF=<tag or branch>` installs a specific version, `HM_BUILD_APP=1` builds the app from source (needs Xcode), and `HM_NO_OPEN=1` doesn't open the app at the end.
 
 ## Update / uninstall
 

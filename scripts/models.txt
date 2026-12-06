@@ -1,0 +1,15 @@
+# Models offered by the installer's menu.
+# kind | ollama name | download GB | min memory GB | description
+text|qwen3:4b|2.5|8|Qwen3 4B: small and quick
+text|qwen3:8b|5.2|16|Qwen3 8B: good all-rounder
+text|qwen3:14b|9.3|24|Qwen3 14B: smarter, still fast
+text|qwen3:30b|19|32|Qwen3 30B: best quality, fast (mixture of experts)
+text|gemma3:12b|8.1|16|Gemma 3 12B (Google): can also read images you upload
+text|gemma3:27b|17|32|Gemma 3 27B (Google): can also read images you upload
+text|huihui_ai/qwen3-abliterated:8b|5.0|16|Qwen3 8B uncensored: fewer refusals, community build
+text|huihui_ai/qwen3-abliterated:14b|9.0|24|Qwen3 14B uncensored: fewer refusals, community build
+text|huihui_ai/qwen3-abliterated:30b|19|32|Qwen3 30B uncensored: fewer refusals, community build
+image|x/flux2-klein|5.7|16|FLUX.2 Klein 4B: fast, good at text in images (Apache 2.0)
+image|x/flux2-klein:9b|12|32|FLUX.2 Klein 9B: better quality (non-commercial license)
+image|x/z-image-turbo|13|24|Z-Image Turbo: best for photorealistic images (Apache 2.0)
+image|none|0|0|No image generation
