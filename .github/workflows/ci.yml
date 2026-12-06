@@ -11,7 +11,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: shellcheck
         run: shellcheck -x install.sh uninstall.sh scripts/setup.sh runtime/*.sh app/build.sh
       - name: python syntax
@@ -20,6 +20,6 @@ jobs:
   build-app:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build Hearthmind.app
         run: HM_APP_OUT="$RUNNER_TEMP/Hearthmind.app" HM_VERSION=ci ./app/build.sh

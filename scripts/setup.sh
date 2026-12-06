@@ -23,6 +23,10 @@ say()  { printf '\n\033[1;35m==>\033[0m \033[1m%s\033[0m\n' "$*"; }
 info() { printf '    %s\n' "$*"; }
 warn() { printf '\033[1;33mWarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+on_error() {
+  printf '\033[1;31mError:\033[0m setup stopped unexpectedly (line %s, exit %s). Re-running the installer is safe.\n' "$1" "$2" >&2
+}
+trap 'on_error "$LINENO" "$?"' ERR
 
 # --- 1. Preflight ------------------------------------------------------------
 say "Checking this Mac"
@@ -75,7 +79,7 @@ export NO_PROXY="localhost,127.0.0.1" no_proxy="localhost,127.0.0.1"
 
 our_pids() {
   for a in ollama webui; do
-    launchctl print "gui/$UID_NUM/$AGENT_PREFIX.$a" 2>/dev/null | awk '$1 == "pid" {print $3}'
+    { launchctl print "gui/$UID_NUM/$AGENT_PREFIX.$a" 2>/dev/null || true; } | awk '$1 == "pid" {print $3}'
   done
 }
 mine="$(our_pids)"
