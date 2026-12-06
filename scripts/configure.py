@@ -174,6 +174,30 @@ def configure_voice():
         log(f"Voice: speech recognition {stt_model} ({where}), spoken replies {'Piper' if voice == 'on' else 'browser'}")
 
 
+def configure_web_search():
+    """Web search for the model's search_web / fetch_url tools (Tavily with a key, else DuckDuckGo)."""
+    engine = os.environ.get("HM_SEARCH_ENGINE", "duckduckgo")
+    on_by_default = os.environ.get("HM_SEARCH_DEFAULT", "on") == "on" and engine != "off"
+    web = {"ENABLE_WEB_SEARCH": engine != "off"}
+    if engine != "off":
+        web.update(WEB_SEARCH_ENGINE=engine, WEB_SEARCH_RESULT_COUNT=5, WEB_SEARCH_TRUST_ENV=True)
+        if engine == "tavily":
+            web["TAVILY_API_KEY"] = Path(os.environ["HM_TAVILY_KEY_FILE"]).read_text().strip()
+    call("POST", f"{WEBUI}/api/v1/retrieval/config/update", {"web": web})
+
+    # Switch web search on in new chats for every model (users can still turn it off per chat).
+    mcfg = call("GET", f"{WEBUI}/api/v1/configs/models")
+    meta = dict(mcfg.get("DEFAULT_MODEL_METADATA") or {})
+    features = [f for f in (meta.get("defaultFeatureIds") or []) if f != "web_search"]
+    if on_by_default:
+        features.append("web_search")
+    if features != (meta.get("defaultFeatureIds") or []):
+        meta["defaultFeatureIds"] = features
+        mcfg["DEFAULT_MODEL_METADATA"] = meta
+        call("POST", f"{WEBUI}/api/v1/configs/models", mcfg)
+    log(f"Web search: {engine}" + (", on in new chats" if on_by_default else ""))
+
+
 def main():
     global token
     try:
@@ -200,6 +224,7 @@ def main():
     sync_default_chat_model(chats)
     if not SYNC:
         configure_voice()
+        configure_web_search()
         log("Open WebUI configured")
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(signature)

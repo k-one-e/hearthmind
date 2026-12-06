@@ -1,6 +1,6 @@
 # Hearthmind
 
-Your own private AI on your Mac: chat with a local language model and generate images, all in one native app. Nothing leaves your machine.
+Your own private AI on your Mac: chat with a local language model and generate images, all in one native app. Everything runs on your Mac; only web searches go online.
 
 <p align="center"><img src="app/icon-1024.png" width="160" alt="Hearthmind icon"></p>
 
@@ -22,6 +22,7 @@ That's it. The installer asks which **text model** and **image model** you want,
 - **Chat:** just type.
 - **Talk:** click the **Voice mode** button (the sound-wave icon next to the message box) and just speak. Hearthmind understands and answers in **English, German and Persian**, detecting the language automatically. The first time, macOS asks for microphone access. The microphone button next to it turns speech into text without starting a conversation.
 - **Images:** click **+** → **Integrations** → turn on **Image**, then describe the picture.
+- **Web search & research:** on by default in new chats (**+** → **Integrations** → **Web Search**). The model searches the web, opens and reads pages, searches again if needed, and answers with links to its sources. Ask things like "research the pros and cons of …" for a multi-step answer.
 - **More models:** click the model name, type a name from [ollama.com/search](https://ollama.com/search) (e.g. `gemma3:12b`) and choose **Pull … from Ollama.com**. Image models work too: within 30 seconds Hearthmind hides them from the chat menu and offers them under the **Image** switch. If you delete the default text or image model, it switches to another installed one and remembers that for future installer runs.
 
 Closing the window doesn't stop anything. The services start automatically at login and stay ready in the background, using almost no memory until you chat.
@@ -79,6 +80,8 @@ Settings live in `~/Library/Application Support/Hearthmind/config.env`. Edit the
 | `HM_IMAGE_MODEL` | by memory | Image model, or `none` |
 | `HM_VOICE` | `on` | Spoken replies and the voice service; `off` falls back to Open WebUI's built-in Whisper (CPU) and the browser's voices |
 | `HM_STT_MODEL` | `large-v3-turbo` (`small` under 16 GB) | Whisper model for speech recognition |
+| `HM_SEARCH` | `auto` | Web search: Tavily if a key is saved, otherwise DuckDuckGo; `off` disables it |
+| `HM_SEARCH_DEFAULT` | `on` | Web search switched on in new chats |
 | `HM_WEBUI_PORT` | `8765` | Chat server port |
 | `HM_OLLAMA_PORT` | `11435` | Ollama port (separate from a regular Ollama on 11434) |
 | `HM_VOICE_PORT` | `11436` | Voice service port |
@@ -109,6 +112,7 @@ Add `-s -- --all` after `bash` to delete your chats and settings too. Models are
 ## Notes
 
 - **Why Ollama 0.32.5?** Ollama removed its experimental image generation in 0.32.6 and plans to bring it back on a new engine ([ollama/ollama#18863](https://github.com/ollama/ollama/issues/18863)). Hearthmind pins 0.32.5 and runs its own copy, so a regular Ollama install on the same Mac is unaffected. The pin will move once image generation returns upstream.
+- **Web search** is the one feature that goes online: search queries go to Tavily (with your free API key from [app.tavily.com](https://app.tavily.com), 1,000 searches a month) or DuckDuckGo, and the model opens result pages from your Mac. The installer asks for the key once; DuckDuckGo needs none but is often rate-limited or blocked, especially on company networks. To add or change the key later, run the installer with `HM_TAVILY_API_KEY=tvly-…` in front of `bash`. The key is stored in `~/Library/Application Support/Hearthmind/data/.tavily_api_key`, readable only by you.
 - **Voice service:** a small built-in server ([`runtime/voice_server.py`](runtime/voice_server.py)) that offers OpenAI-style speech endpoints to Open WebUI. Speech recognition runs faster-whisper on the Apple GPU (about 2 s per sentence on an M4 Pro, versus about 8 s on the CPU). Spoken replies use Piper and pick the voice from each sentence's language (Persian script, German, otherwise English). The Whisper model unloads after 30 minutes without use.
 - **No login:** the chat has a single local user and no password. Anyone using your macOS account can open it.
 - **Model licenses:** each model has its own license. For example, `x/flux2-klein:9b` is non-commercial; the 4B version and `x/z-image-turbo` are Apache 2.0.

@@ -120,6 +120,41 @@ if can_ask; then
   fi
 fi
 
+# Web search: Tavily with an API key (reliable, built for AI research), otherwise DuckDuckGo
+# (no key, but search engines often block it). The key lives in its own private file.
+HM_SEARCH="$(pick HM_SEARCH auto)"
+HM_SEARCH_DEFAULT="$(pick HM_SEARCH_DEFAULT on)"
+TAVILY_KEY_FILE="$HM_HOME/data/.tavily_api_key"
+tavily_ok() { # key -> 0 if Tavily accepts it
+  [ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' https://api.tavily.com/search \
+       -H "Authorization: Bearer $1" -H 'Content-Type: application/json' \
+       -d '{"query":"test","max_results":1}')" = 200 ]
+}
+save_tavily_key() { (umask 077; printf '%s' "$1" > "$TAVILY_KEY_FILE"); }
+if [ "$HM_SEARCH" != off ]; then
+  env_key="$(printenv HM_TAVILY_API_KEY || true)"
+  if [ -n "$env_key" ]; then
+    tavily_ok "$env_key" || warn "Tavily didn't accept HM_TAVILY_API_KEY; saving it anyway."
+    save_tavily_key "$env_key"
+  elif [ ! -s "$TAVILY_KEY_FILE" ] && can_ask; then
+    say "Web search"
+    info "With a free Tavily API key the model can search the web and research questions reliably."
+    info "Get one at https://app.tavily.com (free: 1,000 searches a month), or press Enter to use DuckDuckGo."
+    while true; do
+      printf '  Tavily API key [Enter = skip]: ' >/dev/tty
+      IFS= read -rs key </dev/tty || key=""; printf '\n' >/dev/tty
+      key="$(printf '%s' "$key" | tr -d '[:space:]')"
+      [ -z "$key" ] && { info "Using DuckDuckGo. Add a key later with: HM_TAVILY_API_KEY=… and the install command."; break; }
+      if tavily_ok "$key"; then save_tavily_key "$key"; info "Key accepted."; break; fi
+      printf '  Tavily did not accept that key. Try again, or press Enter to skip.\n' >/dev/tty
+    done
+  fi
+fi
+if [ "$HM_SEARCH" = off ]; then HM_SEARCH_ENGINE="off"
+elif [ -s "$TAVILY_KEY_FILE" ]; then HM_SEARCH_ENGINE="tavily"
+else HM_SEARCH_ENGINE="duckduckgo"
+fi
+
 # Make sure the models that still need downloading fit on the disk.
 manifest_path() { # ollama model name -> manifest file
   local n="$1" tag="latest" ns="library" repo
@@ -146,11 +181,14 @@ cat > "$CONFIG" <<EOF
 # Hearthmind configuration. Edit, then re-run the installer to apply.
 # HM_IMAGE_MODEL="none" disables image generation.
 # HM_VOICE="off" disables spoken replies; HM_STT_MODEL is the Whisper model for speech recognition.
+# HM_SEARCH="off" disables web search; HM_SEARCH_DEFAULT="off" leaves it switched off in new chats.
 # HM_HTTPS_PROXY is only needed if your network requires a proxy for downloads.
 HM_TEXT_MODEL="$HM_TEXT_MODEL"
 HM_IMAGE_MODEL="$HM_IMAGE_MODEL"
 HM_VOICE="$HM_VOICE"
 HM_STT_MODEL="$HM_STT_MODEL"
+HM_SEARCH="$HM_SEARCH"
+HM_SEARCH_DEFAULT="$HM_SEARCH_DEFAULT"
 HM_WEBUI_PORT="$HM_WEBUI_PORT"
 HM_OLLAMA_PORT="$HM_OLLAMA_PORT"
 HM_VOICE_PORT="$HM_VOICE_PORT"
@@ -160,6 +198,7 @@ EOF
 info "Text model:  $HM_TEXT_MODEL"
 info "Image model: $HM_IMAGE_MODEL"
 info "Voice:       speech recognition $HM_STT_MODEL, spoken replies $HM_VOICE (English / German / Persian)"
+info "Web search:  $HM_SEARCH_ENGINE$([ "$HM_SEARCH_ENGINE" != off ] && [ "$HM_SEARCH_DEFAULT" = on ] && echo ", on in new chats")"
 info "Chat:        http://127.0.0.1:$HM_WEBUI_PORT   (Ollama on port $HM_OLLAMA_PORT)"
 
 if [ -n "$HM_HTTPS_PROXY" ]; then export HTTPS_PROXY="$HM_HTTPS_PROXY" HTTP_PROXY="$HM_HTTPS_PROXY"; fi
@@ -356,6 +395,7 @@ say "Configuring Open WebUI"
 export HM_HOME
 HM_WEBUI_PORT="$HM_WEBUI_PORT" HM_OLLAMA_PORT="$HM_OLLAMA_PORT" HM_TEXT_MODEL="$HM_TEXT_MODEL" \
 HM_IMAGE_MODEL="$HM_IMAGE_MODEL" HM_VOICE="$HM_VOICE" HM_VOICE_PORT="$HM_VOICE_PORT" HM_STT_MODEL="$HM_STT_MODEL" \
+HM_SEARCH_ENGINE="$HM_SEARCH_ENGINE" HM_SEARCH_DEFAULT="$HM_SEARCH_DEFAULT" HM_TAVILY_KEY_FILE="$TAVILY_KEY_FILE" \
   "$WEBUI_PY" "$HM_HOME/bin/configure.py"
 
 # From now on, react to models added or removed in the app.
