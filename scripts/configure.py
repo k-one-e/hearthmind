@@ -1,8 +1,13 @@
 """Bring a running Open WebUI in line with Hearthmind's configuration.
 
-Run by the installer after the chat server is up. Uses only the standard library
-so it works with the Python that ships inside the Open WebUI tool environment.
-Idempotent: it only changes what differs from the desired state.
+  configure.py          full run (installer): connections, models, image generation, voice
+  configure.py --sync   model run (every 30 s from a launch agent): reacts when models are
+                        added or removed in the app, e.g. hides new image models from the
+                        chat menu and replaces deleted default models. Does nothing unless
+                        the installed models changed since the last run.
+
+Uses only the standard library so it runs with the Python inside the Open WebUI tool
+environment. Idempotent: it only changes what differs from the desired state.
 """
 
 import json
@@ -10,15 +15,26 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
+SYNC = "--sync" in sys.argv
 WEBUI = f"http://127.0.0.1:{os.environ['HM_WEBUI_PORT']}"
 OLLAMA = f"http://127.0.0.1:{os.environ['HM_OLLAMA_PORT']}"
-TEXT_MODEL = os.environ["HM_TEXT_MODEL"]
-IMAGE_MODEL = os.environ.get("HM_IMAGE_MODEL", "none")
+STATE = Path(os.environ.get("HM_HOME", ".")) / "data" / ".hearthmind-models"
 
 # Never route localhost calls through a system or corporate proxy.
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 token = ""
+
+
+def full_name(model: str) -> str:
+    """Ollama reports 'x/flux2-klein' as 'x/flux2-klein:latest'; compare in that form."""
+    return model if ":" in model.rsplit("/", 1)[-1] else f"{model}:latest"
+
+
+TEXT_MODEL = full_name(os.environ["HM_TEXT_MODEL"])
+IMAGE_MODEL = os.environ.get("HM_IMAGE_MODEL", "none")
+IMAGE_MODEL = IMAGE_MODEL if IMAGE_MODEL == "none" else full_name(IMAGE_MODEL)
 
 
 def call(method: str, url: str, body=None):
@@ -36,104 +52,158 @@ def call(method: str, url: str, body=None):
 
 
 def log(msg: str) -> None:
-    print(f"    {msg}")
+    print(f"    {msg}", flush=True)
 
 
-# With WEBUI_AUTH=False, signing in with empty credentials returns the single local admin.
-token = call("POST", f"{WEBUI}/api/v1/auths/signin", {"email": "", "password": ""})["token"]
+def remember(key: str, value: str) -> None:
+    """Record a model choice in config.env so a later installer run doesn't undo it."""
+    path = STATE.parent.parent / "config.env"
+    if not path.is_file():
+        return
+    lines = path.read_text().splitlines()
+    new = f'{key}="{value.removesuffix(":latest")}"'
+    lines = [new if line.startswith(f"{key}=") else line for line in lines]
+    path.write_text("\n".join(lines) + "\n")
 
-# 1. Point Open WebUI at Hearthmind's Ollama.
-cfg = call("GET", f"{WEBUI}/ollama/config")
-if cfg.get("OLLAMA_BASE_URLS") != [OLLAMA] or not cfg.get("ENABLE_OLLAMA_API"):
-    cfg.update(ENABLE_OLLAMA_API=True, OLLAMA_BASE_URLS=[OLLAMA])
-    cfg["OLLAMA_API_CONFIGS"] = {"0": (cfg.get("OLLAMA_API_CONFIGS") or {}).get("0", {})}
-    call("POST", f"{WEBUI}/ollama/config/update", cfg)
-    log(f"Ollama connection -> {OLLAMA}")
 
-# Which installed models are image models (they can't chat).
-tags = call("GET", f"{OLLAMA}/api/tags")["models"]
-installed = [m["name"] for m in tags]
-image_models = [m["name"] for m in tags if "image" in (m.get("capabilities") or [])]
+def installed_models():
+    tags = call("GET", f"{OLLAMA}/api/tags")["models"]
+    images = sorted(m["name"] for m in tags if "image" in (m.get("capabilities") or []))
+    chats = sorted(m["name"] for m in tags if m["name"] not in images)
+    return chats, images
 
-# 2. Image generation through Ollama's OpenAI-compatible endpoint.
-img = call("GET", f"{WEBUI}/api/v1/images/config")
-if IMAGE_MODEL == "none":
-    if img.get("ENABLE_IMAGE_GENERATION"):
-        img["ENABLE_IMAGE_GENERATION"] = False
-        call("POST", f"{WEBUI}/api/v1/images/config/update", img)
-        log("Image generation disabled")
-else:
+
+def sync_image_generation(images):
+    img = call("GET", f"{WEBUI}/api/v1/images/config")
+    if IMAGE_MODEL == "none" or not images:
+        if img.get("ENABLE_IMAGE_GENERATION"):
+            img["ENABLE_IMAGE_GENERATION"] = False
+            call("POST", f"{WEBUI}/api/v1/images/config/update", img)
+            log("Image generation off (no image model installed)" if images == [] else "Image generation off")
+        return
     conns = img.get("IMAGE_CONNECTIONS") or []
     conn = next(
         (c for c in conns
-         if c.get("type") == "openai"
-         and any(h in (c.get("url") or "") for h in ("127.0.0.1", "localhost"))),
+         if c.get("type") == "openai" and any(h in (c.get("url") or "") for h in ("127.0.0.1", "localhost"))),
         None,
     )
     if conn is None:
         conn = {"name": "Hearthmind (Ollama)", "type": "openai", "config": {}}
         conns.append(conn)
+    before = json.dumps(img, sort_keys=True)
     conn["url"] = f"{OLLAMA}/v1"
     conn["key"] = conn.get("key") or "ollama"
     c = conn.setdefault("config", {})
     c["enable"] = True
     c.setdefault("capabilities", {})["image_generation"] = True
-    c["model_ids"] = list(dict.fromkeys([IMAGE_MODEL, *image_models, *(c.get("model_ids") or [])]))
-    c["model_ids"] = [m for m in c["model_ids"] if m in installed or m == IMAGE_MODEL]
+    c["model_ids"] = list(images)
     c.setdefault("size", "1024x1024")
     img["IMAGE_CONNECTIONS"] = conns
     img["ENABLE_IMAGE_GENERATION"] = True
-    current_default = img.get("IMAGE_GENERATION_DEFAULT_MODEL") or ""
-    if current_default.split(":", 1)[-1] not in installed:
-        img["IMAGE_GENERATION_DEFAULT_MODEL"] = ""  # resolved below once the connection has an id
+
+    # Keep the user's choice if it's still installed; otherwise prefer the configured model.
+    current = (img.get("IMAGE_GENERATION_DEFAULT_MODEL") or "").split(":", 1)[-1]
+    current = full_name(current) if current else ""
+    wanted = current if (current in images and (SYNC or current == IMAGE_MODEL)) else (
+        IMAGE_MODEL if IMAGE_MODEL in images else images[0])
+    if json.dumps(img, sort_keys=True) == before and current == wanted:
+        return
     img = call("POST", f"{WEBUI}/api/v1/images/config/update", img) or call("GET", f"{WEBUI}/api/v1/images/config")
-    if not img.get("IMAGE_GENERATION_DEFAULT_MODEL"):
-        conn_id = next(x["id"] for x in img["IMAGE_CONNECTIONS"] if x.get("url") == f"{OLLAMA}/v1")
-        img["IMAGE_GENERATION_DEFAULT_MODEL"] = f"{conn_id}:{IMAGE_MODEL}"
-        call("POST", f"{WEBUI}/api/v1/images/config/update", img)
-    log(f"Image generation -> {IMAGE_MODEL}")
+    conn_id = next(x["id"] for x in img["IMAGE_CONNECTIONS"] if x.get("url") == f"{OLLAMA}/v1")
+    img["IMAGE_GENERATION_DEFAULT_MODEL"] = f"{conn_id}:{wanted}"
+    call("POST", f"{WEBUI}/api/v1/images/config/update", img)
+    remember("HM_IMAGE_MODEL", wanted)
+    log(f"Image generation -> {wanted}")
 
-# 3. Hide image models from the chat model menu (choosing one there only errors).
-for name in image_models:
-    try:
-        call("POST", f"{WEBUI}/api/v1/models/create", {
-            "id": name, "base_model_id": None, "name": name, "params": {}, "is_active": False,
-            "meta": {"hidden": True, "description": "Image model: use the Image switch in the + menu."},
-        })
-        log(f"Hidden from chat menu: {name}")
-    except SystemExit as e:
-        if "HTTP 401" not in str(e):  # 401 = an entry for this model already exists
-            raise
 
-# 4. Default chat model, unless the user already picked one that is still installed.
-mcfg = call("GET", f"{WEBUI}/api/v1/configs/models")
-defaults = [d for d in (mcfg.get("DEFAULT_MODELS") or "").split(",") if d]
-if not any(d in installed and d not in image_models for d in defaults):
-    mcfg["DEFAULT_MODELS"] = TEXT_MODEL
+def hide_image_models(images):
+    """Choosing an image model in the chat menu only produces an error, so hide them there."""
+    for name in images:
+        try:
+            call("POST", f"{WEBUI}/api/v1/models/create", {
+                "id": name, "base_model_id": None, "name": name, "params": {}, "is_active": False,
+                "meta": {"hidden": True, "description": "Image model: use the Image switch in the + menu."},
+            })
+            log(f"Hidden from chat menu: {name}")
+        except SystemExit as e:
+            if "HTTP 401" not in str(e):  # 401 = an entry for this model already exists
+                raise
+
+
+def sync_default_chat_model(chats):
+    mcfg = call("GET", f"{WEBUI}/api/v1/configs/models")
+    defaults = [d for d in (mcfg.get("DEFAULT_MODELS") or "").split(",") if d]
+    if any(full_name(d) in chats for d in defaults) or not chats:
+        return
+    mcfg["DEFAULT_MODELS"] = TEXT_MODEL if TEXT_MODEL in chats else chats[0]
     call("POST", f"{WEBUI}/api/v1/configs/models", mcfg)
-    log(f"Default chat model -> {TEXT_MODEL}")
+    remember("HM_TEXT_MODEL", mcfg["DEFAULT_MODELS"])
+    log(f"Default chat model -> {mcfg['DEFAULT_MODELS']}")
 
-# 5. Voice: local Whisper for speech recognition, Hearthmind's Piper service for spoken replies.
-VOICE = os.environ.get("HM_VOICE", "on")
-STT_MODEL = os.environ.get("HM_STT_MODEL", "large-v3-turbo")
-VOICE_URL = f"http://127.0.0.1:{os.environ.get('HM_VOICE_PORT', '11436')}/v1"
-audio = call("GET", f"{WEBUI}/api/v1/audio/config")
-tts, stt = dict(audio["tts"]), dict(audio["stt"])
-stt.update(WHISPER_MODEL=STT_MODEL)
-if VOICE == "on":
-    stt.update(ENGINE="openai", OPENAI_API_BASE_URL=VOICE_URL, OPENAI_API_KEY="hearthmind", MODEL=STT_MODEL)
-    tts.update(ENGINE="openai", OPENAI_API_BASE_URL=VOICE_URL, OPENAI_API_KEY="hearthmind", MODEL="piper")
-    if tts.get("VOICE") not in ("auto", "en", "de", "fa"):
-        tts["VOICE"] = "auto"
-else:
-    stt.update(ENGINE="")  # Open WebUI's built-in Whisper on the CPU
-    if tts.get("OPENAI_API_BASE_URL") == VOICE_URL:
-        tts.update(ENGINE="")  # the browser's built-in voices
-if (tts, stt) != (audio["tts"], audio["stt"]):
-    # Changing the Whisper model makes Open WebUI load it, which can take a moment.
-    call("POST", f"{WEBUI}/api/v1/audio/config/update", {"tts": tts, "stt": stt})
-    where = "voice service" if VOICE == "on" else "built-in"
-    log(f"Voice: speech recognition {STT_MODEL} ({where}), spoken replies {'Piper' if VOICE == 'on' else 'browser'}")
 
-log("Open WebUI configured")
-sys.exit(0)
+def configure_ollama_connection():
+    cfg = call("GET", f"{WEBUI}/ollama/config")
+    if cfg.get("OLLAMA_BASE_URLS") != [OLLAMA] or not cfg.get("ENABLE_OLLAMA_API"):
+        cfg.update(ENABLE_OLLAMA_API=True, OLLAMA_BASE_URLS=[OLLAMA])
+        cfg["OLLAMA_API_CONFIGS"] = {"0": (cfg.get("OLLAMA_API_CONFIGS") or {}).get("0", {})}
+        call("POST", f"{WEBUI}/ollama/config/update", cfg)
+        log(f"Ollama connection -> {OLLAMA}")
+
+
+def configure_voice():
+    """Speech recognition and spoken replies via Hearthmind's voice service (or built-ins)."""
+    voice = os.environ.get("HM_VOICE", "on")
+    stt_model = os.environ.get("HM_STT_MODEL", "large-v3-turbo")
+    voice_url = f"http://127.0.0.1:{os.environ.get('HM_VOICE_PORT', '11436')}/v1"
+    audio = call("GET", f"{WEBUI}/api/v1/audio/config")
+    tts, stt = dict(audio["tts"]), dict(audio["stt"])
+    stt.update(WHISPER_MODEL=stt_model)
+    if voice == "on":
+        stt.update(ENGINE="openai", OPENAI_API_BASE_URL=voice_url, OPENAI_API_KEY="hearthmind", MODEL=stt_model)
+        tts.update(ENGINE="openai", OPENAI_API_BASE_URL=voice_url, OPENAI_API_KEY="hearthmind", MODEL="piper")
+        if tts.get("VOICE") not in ("auto", "en", "de", "fa"):
+            tts["VOICE"] = "auto"
+    else:
+        stt.update(ENGINE="")  # Open WebUI's built-in Whisper on the CPU
+        if tts.get("OPENAI_API_BASE_URL") == voice_url:
+            tts.update(ENGINE="")  # the browser's built-in voices
+    if (tts, stt) != (audio["tts"], audio["stt"]):
+        # Changing the Whisper model makes Open WebUI load it, which can take a moment.
+        call("POST", f"{WEBUI}/api/v1/audio/config/update", {"tts": tts, "stt": stt})
+        where = "voice service" if voice == "on" else "built-in"
+        log(f"Voice: speech recognition {stt_model} ({where}), spoken replies {'Piper' if voice == 'on' else 'browser'}")
+
+
+def main():
+    global token
+    try:
+        chats, images = installed_models()
+    except (OSError, SystemExit):
+        if SYNC:
+            return  # Ollama not up (yet); the next run will catch up
+        raise
+    signature = json.dumps([chats, images])
+    if SYNC and STATE.is_file() and STATE.read_text() == signature:
+        return
+    try:
+        # With WEBUI_AUTH=False, signing in with empty credentials returns the single local admin.
+        token = call("POST", f"{WEBUI}/api/v1/auths/signin", {"email": "", "password": ""})["token"]
+    except (OSError, SystemExit):
+        if SYNC:
+            return  # chat server not up (yet)
+        raise
+
+    if not SYNC:
+        configure_ollama_connection()
+    sync_image_generation(images)
+    hide_image_models(images)
+    sync_default_chat_model(chats)
+    if not SYNC:
+        configure_voice()
+        log("Open WebUI configured")
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(signature)
+
+
+if __name__ == "__main__":
+    main()

@@ -254,7 +254,7 @@ fi
 
 # --- 6. Runtime scripts -----------------------------------------------------------
 say "Installing background services"
-for f in env.sh run-ollama.sh run-webui.sh run-voice.sh start-services.sh; do
+for f in env.sh run-ollama.sh run-webui.sh run-voice.sh run-sync.sh start-services.sh; do
   install -m 755 "$SRC/runtime/$f" "$HM_HOME/bin/$f"
 done
 install -m 644 "$SRC/runtime/voice_server.py" "$HM_HOME/bin/voice_server.py"
@@ -273,6 +273,23 @@ write_agent() { # label script logfile
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>20</integer>
+  <key>StandardOutPath</key><string>$HM_LOGS/$3</string>
+  <key>StandardErrorPath</key><string>$HM_LOGS/$3</string>
+</dict>
+</plist>
+EOF
+}
+write_interval_agent() { # label script logfile seconds
+  cat > "$AGENTS_DIR/$1.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$1</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>$HM_HOME/bin/$2</string></array>
+  <key>StartInterval</key><integer>$4</integer>
+  <key>ProcessType</key><string>Background</string>
   <key>StandardOutPath</key><string>$HM_LOGS/$3</string>
   <key>StandardErrorPath</key><string>$HM_LOGS/$3</string>
 </dict>
@@ -336,9 +353,14 @@ if [ "$HM_VOICE" = on ]; then
 fi
 
 say "Configuring Open WebUI"
+export HM_HOME
 HM_WEBUI_PORT="$HM_WEBUI_PORT" HM_OLLAMA_PORT="$HM_OLLAMA_PORT" HM_TEXT_MODEL="$HM_TEXT_MODEL" \
 HM_IMAGE_MODEL="$HM_IMAGE_MODEL" HM_VOICE="$HM_VOICE" HM_VOICE_PORT="$HM_VOICE_PORT" HM_STT_MODEL="$HM_STT_MODEL" \
   "$WEBUI_PY" "$HM_HOME/bin/configure.py"
+
+# From now on, react to models added or removed in the app.
+write_interval_agent "$AGENT_PREFIX.sync" run-sync.sh sync.log 30
+reload_agent "$AGENT_PREFIX.sync"
 
 # --- 9. The Hearthmind app ----------------------------------------------------------
 say "Installing Hearthmind.app"

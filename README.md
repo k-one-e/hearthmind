@@ -22,7 +22,7 @@ That's it. The installer asks which **text model** and **image model** you want,
 - **Chat:** just type.
 - **Talk:** click the **Voice mode** button (the sound-wave icon next to the message box) and just speak. Hearthmind understands and answers in **English, German and Persian**, detecting the language automatically. The first time, macOS asks for microphone access. The microphone button next to it turns speech into text without starting a conversation.
 - **Images:** click **+** → **Integrations** → turn on **Image**, then describe the picture.
-- **More models:** click the model name, type a name from [ollama.com/search](https://ollama.com/search) (e.g. `gemma3:12b`) and choose **Pull … from Ollama.com**.
+- **More models:** click the model name, type a name from [ollama.com/search](https://ollama.com/search) (e.g. `gemma3:12b`) and choose **Pull … from Ollama.com**. Image models work too: within 30 seconds Hearthmind hides them from the chat menu and offers them under the **Image** switch. If you delete the default text or image model, it switches to another installed one and remembers that for future installer runs.
 
 Closing the window doesn't stop anything. The services start automatically at login and stay ready in the background, using almost no memory until you chat.
 
@@ -35,7 +35,7 @@ Closing the window doesn't stop anything. The services start automatically at lo
 | **Ollama** `0.32.5` | Runs the models on the Mac's GPU | `~/Library/Application Support/Hearthmind/ollama` |
 | **Voice service** | Speech recognition (Whisper large-v3-turbo on the Apple GPU) and spoken replies (Piper voices for English, German, Persian) | `~/Library/Application Support/Hearthmind/{tools/piper-tts,voices}` |
 | **uv** + Python 3.11 | Installs and runs Open WebUI | `~/Library/Application Support/Hearthmind/{bin,python}` |
-| 3 launch agents | Start Ollama, Open WebUI and the voice service at login | `~/Library/LaunchAgents/io.github.k-one-e.hearthmind.*` |
+| 4 launch agents | Start Ollama, Open WebUI and the voice service at login; a fourth keeps Open WebUI in step with models you add or remove (every 30 s) | `~/Library/LaunchAgents/io.github.k-one-e.hearthmind.*` |
 | Models | Text + image models | `~/.ollama/models` (shared with other Ollama installs) |
 
 Everything is installed for your user only: no `sudo`, no Homebrew, no changes to your shell. Both servers listen on `127.0.0.1` only, so nothing is reachable from your network.
