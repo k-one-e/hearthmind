@@ -28,7 +28,7 @@ def call(method: str, url: str, body=None):
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     try:
-        with opener.open(req, timeout=60) as r:
+        with opener.open(req, timeout=300) as r:
             raw = r.read()
             return json.loads(raw) if raw else None
     except urllib.error.HTTPError as e:
@@ -112,6 +112,28 @@ if not any(d in installed and d not in image_models for d in defaults):
     mcfg["DEFAULT_MODELS"] = TEXT_MODEL
     call("POST", f"{WEBUI}/api/v1/configs/models", mcfg)
     log(f"Default chat model -> {TEXT_MODEL}")
+
+# 5. Voice: local Whisper for speech recognition, Hearthmind's Piper service for spoken replies.
+VOICE = os.environ.get("HM_VOICE", "on")
+STT_MODEL = os.environ.get("HM_STT_MODEL", "large-v3-turbo")
+VOICE_URL = f"http://127.0.0.1:{os.environ.get('HM_VOICE_PORT', '11436')}/v1"
+audio = call("GET", f"{WEBUI}/api/v1/audio/config")
+tts, stt = dict(audio["tts"]), dict(audio["stt"])
+stt.update(WHISPER_MODEL=STT_MODEL)
+if VOICE == "on":
+    stt.update(ENGINE="openai", OPENAI_API_BASE_URL=VOICE_URL, OPENAI_API_KEY="hearthmind", MODEL=STT_MODEL)
+    tts.update(ENGINE="openai", OPENAI_API_BASE_URL=VOICE_URL, OPENAI_API_KEY="hearthmind", MODEL="piper")
+    if tts.get("VOICE") not in ("auto", "en", "de", "fa"):
+        tts["VOICE"] = "auto"
+else:
+    stt.update(ENGINE="")  # Open WebUI's built-in Whisper on the CPU
+    if tts.get("OPENAI_API_BASE_URL") == VOICE_URL:
+        tts.update(ENGINE="")  # the browser's built-in voices
+if (tts, stt) != (audio["tts"], audio["stt"]):
+    # Changing the Whisper model makes Open WebUI load it, which can take a moment.
+    call("POST", f"{WEBUI}/api/v1/audio/config/update", {"tts": tts, "stt": stt})
+    where = "voice service" if VOICE == "on" else "built-in"
+    log(f"Voice: speech recognition {STT_MODEL} ({where}), spoken replies {'Piper' if VOICE == 'on' else 'browser'}")
 
 log("Open WebUI configured")
 sys.exit(0)

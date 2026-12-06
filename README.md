@@ -20,6 +20,7 @@ That's it. The installer asks which **text model** and **image model** you want,
 
 - Open **Hearthmind** from `~/Applications`, Spotlight, or the Dock.
 - **Chat:** just type.
+- **Talk:** click the **Voice mode** button (the sound-wave icon next to the message box) and just speak. Hearthmind understands and answers in **English, German and Persian**, detecting the language automatically. The first time, macOS asks for microphone access. The microphone button next to it turns speech into text without starting a conversation.
 - **Images:** click **+** → **Integrations** → turn on **Image**, then describe the picture.
 - **More models:** click the model name, type a name from [ollama.com/search](https://ollama.com/search) (e.g. `gemma3:12b`) and choose **Pull … from Ollama.com**.
 
@@ -32,8 +33,9 @@ Closing the window doesn't stop anything. The services start automatically at lo
 | **Hearthmind.app** | Native window (Swift/WebKit) around the chat | `~/Applications/Hearthmind.app` |
 | **Open WebUI** `0.13.5` | Chat interface, history, settings | `~/Library/Application Support/Hearthmind/tools` |
 | **Ollama** `0.32.5` | Runs the models on the Mac's GPU | `~/Library/Application Support/Hearthmind/ollama` |
+| **Voice service** | Speech recognition (Whisper large-v3-turbo on the Apple GPU) and spoken replies (Piper voices for English, German, Persian) | `~/Library/Application Support/Hearthmind/{tools/piper-tts,voices}` |
 | **uv** + Python 3.11 | Installs and runs Open WebUI | `~/Library/Application Support/Hearthmind/{bin,python}` |
-| 2 launch agents | Start Ollama and Open WebUI at login | `~/Library/LaunchAgents/io.github.k-one-e.hearthmind.*` |
+| 3 launch agents | Start Ollama, Open WebUI and the voice service at login | `~/Library/LaunchAgents/io.github.k-one-e.hearthmind.*` |
 | Models | Text + image models | `~/.ollama/models` (shared with other Ollama installs) |
 
 Everything is installed for your user only: no `sudo`, no Homebrew, no changes to your shell. Both servers listen on `127.0.0.1` only, so nothing is reachable from your network.
@@ -75,8 +77,11 @@ Settings live in `~/Library/Application Support/Hearthmind/config.env`. Edit the
 |---|---|---|
 | `HM_TEXT_MODEL` | by memory | Default chat model |
 | `HM_IMAGE_MODEL` | by memory | Image model, or `none` |
+| `HM_VOICE` | `on` | Spoken replies and the voice service; `off` falls back to Open WebUI's built-in Whisper (CPU) and the browser's voices |
+| `HM_STT_MODEL` | `large-v3-turbo` (`small` under 16 GB) | Whisper model for speech recognition |
 | `HM_WEBUI_PORT` | `8765` | Chat server port |
 | `HM_OLLAMA_PORT` | `11435` | Ollama port (separate from a regular Ollama on 11434) |
+| `HM_VOICE_PORT` | `11436` | Voice service port |
 | `HM_OLLAMA_MODELS` | `~/.ollama/models` | Where models are stored |
 | `HM_HTTPS_PROXY` | empty | Proxy for downloads, if your network needs one |
 
@@ -97,12 +102,14 @@ Add `-s -- --all` after `bash` to delete your chats and settings too. Models are
 ## Troubleshooting
 
 - **The app says the chat server couldn't start:** look at `~/Library/Logs/Hearthmind/webui.log` and `ollama.log`, then press ⌘R in the app.
+- **Voice mode doesn't hear you:** allow the microphone for Hearthmind in **System Settings → Privacy & Security → Microphone**. Speech problems are logged in `~/Library/Logs/Hearthmind/voice.log`.
 - **Downloads fail on a company network:** install with `HM_HTTPS_PROXY=http://proxy:port`.
 - **A port is already in use:** install with `HM_WEBUI_PORT=…` or `HM_OLLAMA_PORT=…`.
 
 ## Notes
 
 - **Why Ollama 0.32.5?** Ollama removed its experimental image generation in 0.32.6 and plans to bring it back on a new engine ([ollama/ollama#18863](https://github.com/ollama/ollama/issues/18863)). Hearthmind pins 0.32.5 and runs its own copy, so a regular Ollama install on the same Mac is unaffected. The pin will move once image generation returns upstream.
+- **Voice service:** a small built-in server ([`runtime/voice_server.py`](runtime/voice_server.py)) that offers OpenAI-style speech endpoints to Open WebUI. Speech recognition runs faster-whisper on the Apple GPU (about 2 s per sentence on an M4 Pro, versus about 8 s on the CPU). Spoken replies use Piper and pick the voice from each sentence's language (Persian script, German, otherwise English). The Whisper model unloads after 30 minutes without use.
 - **No login:** the chat has a single local user and no password. Anyone using your macOS account can open it.
 - **Model licenses:** each model has its own license. For example, `x/flux2-klein:9b` is non-commercial; the 4B version and `x/z-image-turbo` are Apache 2.0.
 

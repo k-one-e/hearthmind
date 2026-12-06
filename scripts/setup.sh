@@ -10,6 +10,12 @@ OLLAMA_VERSION="0.32.5"
 OLLAMA_SHA256="5789dd037a86adb328c72c11fc45e6c558452d07e5b50814a8bdb7b0fbdbcd81"
 OPENWEBUI_VERSION="0.13.5"
 PYTHON_VERSION="3.11"
+PIPER_VERSION="1.9.0"
+LAMEENC_VERSION="1.9.0"
+FASTER_WHISPER_VERSION="1.2.1"
+CTRANSLATE2_VERSION="4.9.2"   # has the Apple GPU (Metal) backend
+# Piper voices (path under huggingface.co/rhasspy/piper-voices), one per language the voice service speaks.
+PIPER_VOICES="en/en_US/lessac/medium/en_US-lessac-medium de/de_DE/thorsten/medium/de_DE-thorsten-medium fa/fa_IR/gyro/medium/fa_IR-gyro-medium"
 REPO="k-one-e/hearthmind"
 
 HM_HOME="$HOME/Library/Application Support/Hearthmind"
@@ -58,6 +64,10 @@ HM_WEBUI_PORT="$(pick HM_WEBUI_PORT 8765)"
 HM_OLLAMA_PORT="$(pick HM_OLLAMA_PORT 11435)"
 HM_OLLAMA_MODELS="$(pick HM_OLLAMA_MODELS "$HOME/.ollama/models")"
 HM_HTTPS_PROXY="$(pick HM_HTTPS_PROXY "${HTTPS_PROXY:-${https_proxy:-}}")"
+HM_VOICE="$(pick HM_VOICE on)"
+HM_VOICE_PORT="$(pick HM_VOICE_PORT 11436)"
+if [ "$ram_gb" -ge 16 ]; then def_stt="large-v3-turbo"; else def_stt="small"; fi
+HM_STT_MODEL="$(pick HM_STT_MODEL "$def_stt")"
 
 # Interactive model menu. Reads from /dev/tty so it also works with `curl ... | bash`.
 # Skipped when there is no terminal, with HM_NONINTERACTIVE=1, or when HM_*_MODEL is set.
@@ -123,6 +133,10 @@ for m in "$HM_TEXT_MODEL" "$HM_IMAGE_MODEL"; do
   [ -f "$(manifest_path "$m")" ] && continue
   s="$(model_size "$m")"; s="${s:-0}"; need_gb=$(( need_gb + ${s%.*} + 1 ))
 done
+WHISPER_DIR="$HM_HOME/data/cache/whisper/models"
+VOICES_DIR="$HM_HOME/voices"
+compgen -G "$WHISPER_DIR/models--*$HM_STT_MODEL*" >/dev/null || need_gb=$(( need_gb + 2 ))
+[ "$HM_VOICE" = on ] && [ ! -d "$VOICES_DIR" ] && need_gb=$(( need_gb + 1 ))
 free_gb="$(df -g "$HOME" | awk 'NR==2 {print $4}')"
 if [ $(( need_gb + 5 )) -gt "$free_gb" ]; then
   die "The chosen models need about ${need_gb} GB, but only ${free_gb} GB is free. Free up space or pick smaller models."
@@ -131,31 +145,37 @@ fi
 cat > "$CONFIG" <<EOF
 # Hearthmind configuration. Edit, then re-run the installer to apply.
 # HM_IMAGE_MODEL="none" disables image generation.
+# HM_VOICE="off" disables spoken replies; HM_STT_MODEL is the Whisper model for speech recognition.
 # HM_HTTPS_PROXY is only needed if your network requires a proxy for downloads.
 HM_TEXT_MODEL="$HM_TEXT_MODEL"
 HM_IMAGE_MODEL="$HM_IMAGE_MODEL"
+HM_VOICE="$HM_VOICE"
+HM_STT_MODEL="$HM_STT_MODEL"
 HM_WEBUI_PORT="$HM_WEBUI_PORT"
 HM_OLLAMA_PORT="$HM_OLLAMA_PORT"
+HM_VOICE_PORT="$HM_VOICE_PORT"
 HM_OLLAMA_MODELS="$HM_OLLAMA_MODELS"
 HM_HTTPS_PROXY="$HM_HTTPS_PROXY"
 EOF
 info "Text model:  $HM_TEXT_MODEL"
 info "Image model: $HM_IMAGE_MODEL"
+info "Voice:       speech recognition $HM_STT_MODEL, spoken replies $HM_VOICE (English / German / Persian)"
 info "Chat:        http://127.0.0.1:$HM_WEBUI_PORT   (Ollama on port $HM_OLLAMA_PORT)"
 
 if [ -n "$HM_HTTPS_PROXY" ]; then export HTTPS_PROXY="$HM_HTTPS_PROXY" HTTP_PROXY="$HM_HTTPS_PROXY"; fi
 export NO_PROXY="localhost,127.0.0.1" no_proxy="localhost,127.0.0.1"
 
 our_pids() {
-  for a in ollama webui; do
+  for a in ollama webui voice; do
     { launchctl print "gui/$UID_NUM/$AGENT_PREFIX.$a" 2>/dev/null || true; } | awk '$1 == "pid" {print $3}'
   done
 }
 mine="$(our_pids)"
-for p in "$HM_WEBUI_PORT" "$HM_OLLAMA_PORT"; do
+ports=("$HM_WEBUI_PORT" "$HM_OLLAMA_PORT"); [ "$HM_VOICE" = on ] && ports+=("$HM_VOICE_PORT")
+for p in "${ports[@]}"; do
   pid="$(lsof -tnP -iTCP:"$p" -sTCP:LISTEN 2>/dev/null | head -1 || true)"
   if [ -n "$pid" ] && ! grep -qx "$pid" <<<"$mine"; then
-    die "Port $p is already used by '$(ps -o comm= -p "$pid")'. Re-run with HM_WEBUI_PORT=... or HM_OLLAMA_PORT=... set to a free port."
+    die "Port $p is already used by '$(ps -o comm= -p "$pid")'. Re-run with HM_WEBUI_PORT=..., HM_OLLAMA_PORT=... or HM_VOICE_PORT=... set to a free port."
   fi
 done
 
@@ -183,7 +203,8 @@ fi
 
 # --- 5. Ollama ----------------------------------------------------------------
 OLLAMA="$HM_HOME/ollama/ollama"
-current_ollama="$("$OLLAMA" --version 2>/dev/null | awk '{print $NF}' || true)"
+# `ollama --version` adds warning lines when no server answers, so extract just the number.
+current_ollama="$("$OLLAMA" --version 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | tail -1 || true)"
 if [ "$current_ollama" != "$OLLAMA_VERSION" ]; then
   say "Installing Ollama $OLLAMA_VERSION"
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/hm-ollama.XXXXXX")"
@@ -197,11 +218,46 @@ else
   info "Ollama $OLLAMA_VERSION already installed"
 fi
 
+# --- 5b. Voice: Whisper (speech recognition) and Piper (spoken replies) --------------
+say "Setting up voice conversations"
+# Pre-download the Whisper model where Open WebUI looks for it; it runs offline afterwards.
+info "Speech recognition model: $HM_STT_MODEL"
+mkdir -p "$WHISPER_DIR"
+HF_HUB_DISABLE_PROGRESS_BARS=1 "$WEBUI_PY" -c '
+import sys
+from faster_whisper.utils import download_model
+download_model(sys.argv[1], cache_dir=sys.argv[2])
+' "$HM_STT_MODEL" "$WHISPER_DIR" >/dev/null 2>&1 || die "Could not download the Whisper model $HM_STT_MODEL."
+
+if [ "$HM_VOICE" = on ]; then
+  PIPER_PY="$HM_HOME/tools/piper-tts/bin/python"
+  want="$PIPER_VERSION $FASTER_WHISPER_VERSION $CTRANSLATE2_VERSION"
+  have="$("$PIPER_PY" -c 'import importlib.metadata as m; print(*(m.version(p) for p in ("piper-tts", "faster-whisper", "ctranslate2")))' 2>/dev/null || true)"
+  if [ "$have" != "$want" ]; then
+    info "Installing the voice service (Piper $PIPER_VERSION, faster-whisper $FASTER_WHISPER_VERSION)"
+    nice -n 10 "$UV" tool install --force --python "$PYTHON_VERSION" "piper-tts==$PIPER_VERSION" \
+      --with "lameenc==$LAMEENC_VERSION" --with "faster-whisper==$FASTER_WHISPER_VERSION" --with "ctranslate2==$CTRANSLATE2_VERSION" 2>&1 \
+      | grep -v -e 'is not on your PATH' -e '^ [+-] ' | tail -1
+  fi
+  mkdir -p "$VOICES_DIR"
+  for v in $PIPER_VOICES; do
+    name="${v##*/}"
+    for ext in onnx onnx.json; do
+      [ -s "$VOICES_DIR/$name.$ext" ] && continue
+      info "Voice: $name.$ext"
+      curl -fsSL -o "$VOICES_DIR/$name.$ext.part" "https://huggingface.co/rhasspy/piper-voices/resolve/main/$v.$ext" \
+        || die "Could not download voice $name"
+      mv "$VOICES_DIR/$name.$ext.part" "$VOICES_DIR/$name.$ext"
+    done
+  done
+fi
+
 # --- 6. Runtime scripts -----------------------------------------------------------
 say "Installing background services"
-for f in env.sh run-ollama.sh run-webui.sh start-services.sh; do
+for f in env.sh run-ollama.sh run-webui.sh run-voice.sh start-services.sh; do
   install -m 755 "$SRC/runtime/$f" "$HM_HOME/bin/$f"
 done
+install -m 644 "$SRC/runtime/voice_server.py" "$HM_HOME/bin/voice_server.py"
 install -m 644 "$SRC/scripts/configure.py" "$HM_HOME/bin/configure.py"
 [ -f "$HM_HOME/data/.webui_secret_key" ] || (umask 077; openssl rand -hex 32 > "$HM_HOME/data/.webui_secret_key")
 
@@ -230,6 +286,14 @@ reload_agent() {
 }
 write_agent "$AGENT_PREFIX.ollama" run-ollama.sh ollama.log
 write_agent "$AGENT_PREFIX.webui"  run-webui.sh  webui.log
+
+if [ "$HM_VOICE" = on ]; then
+  write_agent "$AGENT_PREFIX.voice" run-voice.sh voice.log
+  reload_agent "$AGENT_PREFIX.voice"
+else
+  launchctl bootout "gui/$UID_NUM/$AGENT_PREFIX.voice" 2>/dev/null || true
+  rm -f "$AGENTS_DIR/$AGENT_PREFIX.voice.plist"
+fi
 
 reload_agent "$AGENT_PREFIX.ollama"
 for _ in $(seq 1 60); do curl -s --noproxy '*' -m 2 "http://127.0.0.1:$HM_OLLAMA_PORT/api/version" >/dev/null && break; sleep 1; done
@@ -264,9 +328,17 @@ until [ "$(curl -s --noproxy '*' -m 2 -o /dev/null -w '%{http_code}' "http://127
 done
 info "Chat server is running"
 
+if [ "$HM_VOICE" = on ]; then
+  for _ in $(seq 1 60); do curl -s --noproxy '*' -m 2 "http://127.0.0.1:$HM_VOICE_PORT/health" >/dev/null && break; sleep 1; done
+  curl -s --noproxy '*' -m 2 "http://127.0.0.1:$HM_VOICE_PORT/health" >/dev/null \
+    || die "The voice service did not start. See $HM_LOGS/voice.log"
+  info "Voice service is running"
+fi
+
 say "Configuring Open WebUI"
 HM_WEBUI_PORT="$HM_WEBUI_PORT" HM_OLLAMA_PORT="$HM_OLLAMA_PORT" HM_TEXT_MODEL="$HM_TEXT_MODEL" \
-HM_IMAGE_MODEL="$HM_IMAGE_MODEL" "$WEBUI_PY" "$HM_HOME/bin/configure.py"
+HM_IMAGE_MODEL="$HM_IMAGE_MODEL" HM_VOICE="$HM_VOICE" HM_VOICE_PORT="$HM_VOICE_PORT" HM_STT_MODEL="$HM_STT_MODEL" \
+  "$WEBUI_PY" "$HM_HOME/bin/configure.py"
 
 # --- 9. The Hearthmind app ----------------------------------------------------------
 say "Installing Hearthmind.app"
