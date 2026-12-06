@@ -23,7 +23,8 @@ if [ ! -f "$ED/user/User/settings.json" ]; then
   "files.autoSave": "afterDelay",
   "terminal.integrated.defaultProfile.osx": "zsh",
   "chat.disableAIFeatures": true,
-  "workbench.secondarySideBar.defaultVisibility": "hidden"
+  "workbench.secondarySideBar.defaultVisibility": "hidden",
+  "window.menuBarVisibility": "classic"
 }
 EOF
 fi

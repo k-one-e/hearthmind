@@ -40,7 +40,7 @@ Closing the window doesn't stop anything. The services start automatically at lo
 | **Ollama** `0.32.5` | Runs the models on the Mac's GPU | `~/Library/Application Support/Hearthmind/ollama` |
 | **Voice service** | Speech recognition (Whisper large-v3-turbo on the Apple GPU) and spoken replies (Piper voices for English, German, Persian) | `~/Library/Application Support/Hearthmind/{tools/piper-tts,voices}` |
 | **Open Terminal** `0.18.9` | The coding agent's terminal and file access, inside macOS's sandbox | `~/Library/Application Support/Hearthmind/tools/open-terminal`; projects in `~/Hearthmind` |
-| **code-server** `4.149.0` | VS Code in the app, next to the chat | `~/Library/Application Support/Hearthmind/{code-server,editor}` |
+| **code-server** `4.135.0` | VS Code in the app, next to the chat | `~/Library/Application Support/Hearthmind/{code-server,editor}` |
 | **uv** + Python 3.11 | Installs and runs Open WebUI | `~/Library/Application Support/Hearthmind/{bin,python}` |
 | 6 launch agents | Start Ollama, Open WebUI, the voice service, the coding agent's terminal and the editor at login; a sixth keeps Open WebUI in step with models you add or remove (every 30 s) | `~/Library/LaunchAgents/io.github.k-one-e.hearthmind.*` |
 | Models | Text + image models | `~/.ollama/models` (shared with other Ollama installs) |

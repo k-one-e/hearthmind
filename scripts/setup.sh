@@ -15,8 +15,8 @@ LAMEENC_VERSION="1.9.0"
 FASTER_WHISPER_VERSION="1.2.1"
 CTRANSLATE2_VERSION="4.9.2"   # has the Apple GPU (Metal) backend
 OPEN_TERMINAL_VERSION="0.18.9"
-CODE_SERVER_VERSION="4.149.0"
-CODE_SERVER_SHA256="149f3ea2fe4bc0cb69999fc3e2eea746cb122f69f8e90042a1b30a47089766d2"
+CODE_SERVER_VERSION="4.135.0"   # VS Code 1.135: menus in 1.136+ open but are never drawn (microsoft/vscode#334168)
+CODE_SERVER_SHA256="30e8c2fcf3cb7d125c06401ed7f24ff0609634b7ee01f259a52c7d462b90bd4e"
 # Piper voices (path under huggingface.co/rhasspy/piper-voices), one per language the voice service speaks.
 PIPER_VOICES="en/en_US/lessac/medium/en_US-lessac-medium de/de_DE/thorsten/medium/de_DE-thorsten-medium fa/fa_IR/gyro/medium/fa_IR-gyro-medium"
 REPO="k-one-e/hearthmind"
