@@ -15,6 +15,8 @@ LAMEENC_VERSION="1.9.0"
 FASTER_WHISPER_VERSION="1.2.1"
 CTRANSLATE2_VERSION="4.9.2"   # has the Apple GPU (Metal) backend
 OPEN_TERMINAL_VERSION="0.18.9"
+CODE_SERVER_VERSION="4.149.0"
+CODE_SERVER_SHA256="149f3ea2fe4bc0cb69999fc3e2eea746cb122f69f8e90042a1b30a47089766d2"
 # Piper voices (path under huggingface.co/rhasspy/piper-voices), one per language the voice service speaks.
 PIPER_VOICES="en/en_US/lessac/medium/en_US-lessac-medium de/de_DE/thorsten/medium/de_DE-thorsten-medium fa/fa_IR/gyro/medium/fa_IR-gyro-medium"
 REPO="k-one-e/hearthmind"
@@ -73,6 +75,8 @@ HM_CODING="$(pick HM_CODING on)"
 HM_TERMINAL_PORT="$(pick HM_TERMINAL_PORT 11437)"
 HM_WORKSPACE="$(pick HM_WORKSPACE "$HOME/Hearthmind")"
 HM_APPROVALS="$(pick HM_APPROVALS auto)"
+HM_EDITOR="$(pick HM_EDITOR on)"
+HM_EDITOR_PORT="$(pick HM_EDITOR_PORT 11438)"
 
 # Interactive model menu. Reads from /dev/tty so it also works with `curl ... | bash`.
 # Skipped when there is no terminal, with HM_NONINTERACTIVE=1, or when HM_*_MODEL is set.
@@ -189,6 +193,7 @@ cat > "$CONFIG" <<EOF
 # HM_SEARCH="off" disables web search; HM_SEARCH_DEFAULT="off" leaves it switched off in new chats.
 # HM_CODING="off" removes the coding agent; HM_WORKSPACE is the only folder it may change.
 # HM_APPROVALS="auto" asks before risky tool calls (switchable per chat in the + menu); "off" never asks.
+# HM_EDITOR="off" removes the VS Code editor shown next to the chat.
 # HM_HTTPS_PROXY is only needed if your network requires a proxy for downloads.
 HM_TEXT_MODEL="$HM_TEXT_MODEL"
 HM_IMAGE_MODEL="$HM_IMAGE_MODEL"
@@ -199,10 +204,12 @@ HM_SEARCH_DEFAULT="$HM_SEARCH_DEFAULT"
 HM_CODING="$HM_CODING"
 HM_WORKSPACE="$HM_WORKSPACE"
 HM_APPROVALS="$HM_APPROVALS"
+HM_EDITOR="$HM_EDITOR"
 HM_WEBUI_PORT="$HM_WEBUI_PORT"
 HM_OLLAMA_PORT="$HM_OLLAMA_PORT"
 HM_VOICE_PORT="$HM_VOICE_PORT"
 HM_TERMINAL_PORT="$HM_TERMINAL_PORT"
+HM_EDITOR_PORT="$HM_EDITOR_PORT"
 HM_OLLAMA_MODELS="$HM_OLLAMA_MODELS"
 HM_HTTPS_PROXY="$HM_HTTPS_PROXY"
 EOF
@@ -212,23 +219,33 @@ info "Voice:       speech recognition $HM_STT_MODEL, spoken replies $HM_VOICE (E
 info "Web search:  $HM_SEARCH_ENGINE$([ "$HM_SEARCH_ENGINE" != off ] && [ "$HM_SEARCH_DEFAULT" = on ] && echo ", on in new chats")"
 info "Coding:      $([ "$HM_CODING" = on ] && echo "agent works in $HM_WORKSPACE (sandboxed)" || echo off)"
 info "Approvals:   $([ "$HM_APPROVALS" = auto ] && echo "asks before risky actions" || echo "never asks")"
+info "Editor:      $([ "$HM_EDITOR" = on ] && echo "VS Code (code-server) next to the chat" || echo off)"
 info "Chat:        http://127.0.0.1:$HM_WEBUI_PORT   (Ollama on port $HM_OLLAMA_PORT)"
 
 if [ -n "$HM_HTTPS_PROXY" ]; then export HTTPS_PROXY="$HM_HTTPS_PROXY" HTTP_PROXY="$HM_HTTPS_PROXY"; fi
 export NO_PROXY="localhost,127.0.0.1" no_proxy="localhost,127.0.0.1"
 
 our_pids() {
-  for a in ollama webui voice terminal; do
+  for a in ollama webui voice terminal editor; do
     { launchctl print "gui/$UID_NUM/$AGENT_PREFIX.$a" 2>/dev/null || true; } | awk '$1 == "pid" {print $3}'
   done
 }
 mine="$(our_pids)"
+is_ours() { # pid -> 0 if it or one of its parents is a Hearthmind service (code-server listens from a child)
+  local p="$1"
+  while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+    grep -qx "$p" <<<"$mine" && return 0
+    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
+  done
+  return 1
+}
 ports=("$HM_WEBUI_PORT" "$HM_OLLAMA_PORT"); [ "$HM_VOICE" = on ] && ports+=("$HM_VOICE_PORT")
 [ "$HM_CODING" = on ] && ports+=("$HM_TERMINAL_PORT")
+[ "$HM_EDITOR" = on ] && ports+=("$HM_EDITOR_PORT")
 for p in "${ports[@]}"; do
   pid="$(lsof -tnP -iTCP:"$p" -sTCP:LISTEN 2>/dev/null | head -1 || true)"
-  if [ -n "$pid" ] && ! grep -qx "$pid" <<<"$mine"; then
-    die "Port $p is already used by '$(ps -o comm= -p "$pid")'. Re-run with HM_WEBUI_PORT=..., HM_OLLAMA_PORT=... or HM_VOICE_PORT=... set to a free port."
+  if [ -n "$pid" ] && ! is_ours "$pid"; then
+    die "Port $p is already used by '$(ps -o comm= -p "$pid")'. Re-run with the matching HM_*_PORT setting (see config.env) set to a free port."
   fi
 done
 
@@ -319,9 +336,25 @@ if [ "$HM_CODING" = on ]; then
   info "Workspace: $HM_WORKSPACE (the only folder the agent can change)"
 fi
 
+# --- 5d. Editor: VS Code in the browser (code-server), shown next to the chat ------------------
+if [ "$HM_EDITOR" = on ]; then
+  current_cs="$(cat "$HM_HOME/code-server/.hearthmind-version" 2>/dev/null || true)"
+  if [ "$current_cs" != "$CODE_SERVER_VERSION" ]; then
+    say "Installing the editor (VS Code / code-server $CODE_SERVER_VERSION)"
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/hm-cs.XXXXXX")"
+    curl -fL --progress-bar -o "$tmp/cs.tgz" \
+      "https://github.com/coder/code-server/releases/download/v$CODE_SERVER_VERSION/code-server-$CODE_SERVER_VERSION-macos-arm64.tar.gz"
+    echo "$CODE_SERVER_SHA256  $tmp/cs.tgz" | shasum -a 256 -c - >/dev/null || die "The editor download failed its checksum."
+    mkdir -p "$tmp/cs"; tar -xzf "$tmp/cs.tgz" -C "$tmp/cs" --strip-components 1
+    echo "$CODE_SERVER_VERSION" > "$tmp/cs/.hearthmind-version"
+    launchctl bootout "gui/$UID_NUM/$AGENT_PREFIX.editor" 2>/dev/null || true
+    rm -rf "$HM_HOME/code-server"; mv "$tmp/cs" "$HM_HOME/code-server"; rm -rf "$tmp"
+  fi
+fi
+
 # --- 6. Runtime scripts -----------------------------------------------------------
 say "Installing background services"
-for f in env.sh run-ollama.sh run-webui.sh run-voice.sh run-sync.sh run-terminal.sh start-services.sh; do
+for f in env.sh run-ollama.sh run-webui.sh run-voice.sh run-sync.sh run-terminal.sh run-editor.sh start-services.sh; do
   install -m 755 "$SRC/runtime/$f" "$HM_HOME/bin/$f"
 done
 install -m 644 "$SRC/runtime/voice_server.py" "$HM_HOME/bin/voice_server.py"
@@ -329,6 +362,7 @@ install -m 644 "$SRC/runtime/agent-sandbox.sb" "$HM_HOME/bin/agent-sandbox.sb"
 install -m 644 "$SRC/scripts/configure.py" "$HM_HOME/bin/configure.py"
 [ -f "$HM_HOME/data/.webui_secret_key" ] || (umask 077; openssl rand -hex 32 > "$HM_HOME/data/.webui_secret_key")
 [ -f "$HM_HOME/data/.terminal_api_key" ] || (umask 077; openssl rand -hex 32 > "$HM_HOME/data/.terminal_api_key")
+[ -f "$HM_HOME/data/.editor_password" ] || (umask 077; openssl rand -hex 24 > "$HM_HOME/data/.editor_password")
 
 write_agent() { # label script logfile
   cat > "$AGENTS_DIR/$1.plist" <<EOF
@@ -342,6 +376,7 @@ write_agent() { # label script logfile
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>20</integer>
+  <key>AssociatedBundleIdentifiers</key><string>io.github.k-one-e.hearthmind</string>
   <key>StandardOutPath</key><string>$HM_LOGS/$3</string>
   <key>StandardErrorPath</key><string>$HM_LOGS/$3</string>
 </dict>
@@ -359,6 +394,7 @@ write_interval_agent() { # label script logfile seconds
   <array><string>/bin/bash</string><string>$HM_HOME/bin/$2</string></array>
   <key>StartInterval</key><integer>$4</integer>
   <key>ProcessType</key><string>Background</string>
+  <key>AssociatedBundleIdentifiers</key><string>io.github.k-one-e.hearthmind</string>
   <key>StandardOutPath</key><string>$HM_LOGS/$3</string>
   <key>StandardErrorPath</key><string>$HM_LOGS/$3</string>
 </dict>
@@ -387,6 +423,14 @@ if [ "$HM_CODING" = on ]; then
 else
   launchctl bootout "gui/$UID_NUM/$AGENT_PREFIX.terminal" 2>/dev/null || true
   rm -f "$AGENTS_DIR/$AGENT_PREFIX.terminal.plist"
+fi
+
+if [ "$HM_EDITOR" = on ]; then
+  write_agent "$AGENT_PREFIX.editor" run-editor.sh editor.log
+  reload_agent "$AGENT_PREFIX.editor"
+else
+  launchctl bootout "gui/$UID_NUM/$AGENT_PREFIX.editor" 2>/dev/null || true
+  rm -f "$AGENTS_DIR/$AGENT_PREFIX.editor.plist"
 fi
 
 reload_agent "$AGENT_PREFIX.ollama"
@@ -434,6 +478,13 @@ if [ "$HM_CODING" = on ]; then
   curl -s --noproxy '*' -m 2 -o /dev/null "http://127.0.0.1:$HM_TERMINAL_PORT/openapi.json" \
     || die "The coding agent's terminal did not start. See $HM_LOGS/terminal.log"
   info "Coding agent terminal is running"
+fi
+
+if [ "$HM_EDITOR" = on ]; then
+  for _ in $(seq 1 60); do curl -s --noproxy '*' -m 2 -o /dev/null "http://127.0.0.1:$HM_EDITOR_PORT/healthz" && break; sleep 1; done
+  curl -s --noproxy '*' -m 2 -o /dev/null "http://127.0.0.1:$HM_EDITOR_PORT/healthz" \
+    || die "The editor did not start. See $HM_LOGS/editor.log"
+  info "Editor is running"
 fi
 
 say "Configuring Open WebUI"

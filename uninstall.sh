@@ -22,7 +22,7 @@ fi
 
 say "Stopping Hearthmind"
 osascript -e 'tell application "Hearthmind" to quit' >/dev/null 2>&1 || true
-for a in sync webui voice terminal ollama; do
+for a in sync webui voice terminal editor ollama; do
   launchctl bootout "gui/$(id -u)/$AGENT_PREFIX.$a" 2>/dev/null || true
   rm -f "$HOME/Library/LaunchAgents/$AGENT_PREFIX.$a.plist"
 done
