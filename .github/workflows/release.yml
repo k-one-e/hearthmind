@@ -1,0 +1,28 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Hearthmind.app
+        run: |
+          HM_APP_OUT="$RUNNER_TEMP/out/Hearthmind.app" HM_VERSION="${GITHUB_REF_NAME#v}" ./app/build.sh
+          cd "$RUNNER_TEMP/out"
+          ditto -c -k --keepParent Hearthmind.app Hearthmind-macos-arm64.zip
+          shasum -a 256 Hearthmind-macos-arm64.zip > Hearthmind-macos-arm64.zip.sha256
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --title "Hearthmind $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" --clobber \
+            "$RUNNER_TEMP/out/Hearthmind-macos-arm64.zip" \
+            "$RUNNER_TEMP/out/Hearthmind-macos-arm64.zip.sha256"

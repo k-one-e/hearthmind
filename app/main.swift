@@ -1,0 +1,225 @@
+// Hearthmind: native window around the local Open WebUI started by the installer's launchd agents.
+// Build with ./build.sh in this folder.
+import AppKit
+import WebKit
+
+let supportDir = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/Hearthmind")
+
+/// Chat server port from config.env (HM_WEBUI_PORT), defaulting to the installer's 8765.
+let chatURL: URL = {
+    var port = "8765"
+    if let text = try? String(contentsOf: supportDir.appendingPathComponent("config.env"), encoding: .utf8) {
+        for line in text.split(separator: "\n") where line.hasPrefix("HM_WEBUI_PORT=") {
+            let v = line.dropFirst("HM_WEBUI_PORT=".count).trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+            if !v.isEmpty, Int(v) != nil { port = v }
+        }
+    }
+    return URL(string: "http://127.0.0.1:\(port)")!
+}()
+
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    var window: NSWindow!
+    var webView: WKWebView!
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenu()
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        webView.setValue(false, forKey: "drawsBackground")
+
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 820),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered, defer: false)
+        window.title = "Hearthmind"
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = NSColor(red: 0.09, green: 0.09, blue: 0.09, alpha: 1)
+        window.contentView = webView
+        window.center()
+        window.setFrameAutosaveName("HearthmindMainWindow")
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        showStatus("Starting Hearthmind…")
+        startServices()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    // MARK: Services
+
+    /// Runs start-services.sh (ensures Ollama + Open WebUI are up), then loads the chat.
+    func startServices() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/bash")
+            p.arguments = [supportDir.appendingPathComponent("bin/start-services.sh").path]
+            var ok = false
+            do { try p.run(); p.waitUntilExit(); ok = p.terminationStatus == 0 } catch {}
+            DispatchQueue.main.async {
+                if ok {
+                    self.webView.load(URLRequest(url: chatURL))
+                } else {
+                    self.showStatus("Hearthmind could not start its chat server.<br><small>Logs: ~/Library/Logs/Hearthmind — press ⌘R to retry.</small>")
+                }
+            }
+        }
+    }
+
+    func showStatus(_ text: String) {
+        let html = """
+        <html><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;
+        background:#171717;color:#bbb;font:15px -apple-system;text-align:center">\(text)</body></html>
+        """
+        webView.loadHTMLString(html, baseURL: nil)
+    }
+
+    @objc func reload(_ sender: Any?) {
+        if webView.url?.host == chatURL.host { webView.reload() } else { showStatus("Starting Hearthmind…"); startServices() }
+    }
+
+    // MARK: Menu
+
+    func buildMenu() {
+        let main = NSMenu()
+        func add(_ title: String, _ items: [NSMenuItem]) {
+            let m = NSMenu(title: title)
+            items.forEach { m.addItem($0) }
+            let top = NSMenuItem(); top.submenu = m; main.addItem(top)
+        }
+        func item(_ t: String, _ a: Selector?, _ k: String, _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: k); i.keyEquivalentModifierMask = mods; return i
+        }
+        add("Hearthmind", [
+            item("About Hearthmind", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            .separator(),
+            item("Hide Hearthmind", #selector(NSApplication.hide(_:)), "h"),
+            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            .separator(),
+            item("Quit Hearthmind", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        add("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+        ])
+        add("View", [
+            item("Reload", #selector(reload(_:)), "r"),
+            item("Back", #selector(WKWebView.goBack(_:)), "["),
+            item("Forward", #selector(WKWebView.goForward(_:)), "]"),
+            .separator(),
+            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+        ])
+        add("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Close", #selector(NSWindow.performClose(_:)), "w"),
+        ])
+        NSApp.mainMenu = main
+    }
+
+    // MARK: Navigation: keep the chat inside, open everything else in the default browser
+
+    func isLocal(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        if ["about", "blob", "data"].contains(url.scheme ?? "") { return true }
+        return url.host == "127.0.0.1" || url.host == "localhost"
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.shouldPerformDownload { return decisionHandler(.download) }
+        if !isLocal(action.request.url), let url = action.request.url {
+            NSWorkspace.shared.open(url); return decisionHandler(.cancel)
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(response.canShowMIMEType ? .allow : .download)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+
+    // target=_blank links
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url {
+            if isLocal(url) { webView.load(action.request) } else { NSWorkspace.shared.open(url) }
+        }
+        return nil
+    }
+
+    // MARK: Downloads → ~/Downloads
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let name = (suggestedFilename as NSString).deletingPathExtension
+        let ext = (suggestedFilename as NSString).pathExtension
+        var dest = dir.appendingPathComponent(suggestedFilename)
+        var n = 1
+        while FileManager.default.fileExists(atPath: dest.path) {
+            dest = dir.appendingPathComponent(ext.isEmpty ? "\(name) \(n)" : "\(name) \(n).\(ext)"); n += 1
+        }
+        completionHandler(dest)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) { NSSound(named: "Glass")?.play() }
+
+    // MARK: File upload, JS dialogs, microphone
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let a = NSAlert(); a.messageText = message
+        a.beginSheetModal(for: window) { _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let a = NSAlert(); a.messageText = message
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let a = NSAlert(); a.messageText = prompt
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.stringValue = defaultText ?? ""; a.accessoryView = field
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn ? field.stringValue : nil) }
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(origin.host == "127.0.0.1" || origin.host == "localhost" ? .grant : .deny)
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

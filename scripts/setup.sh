@@ -1,0 +1,229 @@
+#!/bin/bash
+# Hearthmind setup. Called by install.sh with the source directory as $1.
+# Every step is idempotent, so re-running updates an existing install in place.
+set -euo pipefail
+
+SRC="$1"; shift || true
+
+# Pinned versions. Ollama 0.32.5 is the last release with image generation (see README).
+OLLAMA_VERSION="0.32.5"
+OLLAMA_SHA256="5789dd037a86adb328c72c11fc45e6c558452d07e5b50814a8bdb7b0fbdbcd81"
+OPENWEBUI_VERSION="0.13.5"
+PYTHON_VERSION="3.11"
+REPO="k-one-e/hearthmind"
+
+HM_HOME="$HOME/Library/Application Support/Hearthmind"
+HM_LOGS="$HOME/Library/Logs/Hearthmind"
+HM_APP="$HOME/Applications/Hearthmind.app"
+AGENT_PREFIX="io.github.k-one-e.hearthmind"
+AGENTS_DIR="$HOME/Library/LaunchAgents"
+UID_NUM="$(id -u)"
+
+say()  { printf '\n\033[1;35m==>\033[0m \033[1m%s\033[0m\n' "$*"; }
+info() { printf '    %s\n' "$*"; }
+warn() { printf '\033[1;33mWarning:\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# --- 1. Preflight ------------------------------------------------------------
+say "Checking this Mac"
+[ "$(uname -s)" = Darwin ] || die "Hearthmind only runs on macOS."
+[ "$(uname -m)" = arm64 ] || die "Hearthmind needs an Apple Silicon Mac (M1 or newer)."
+macos_major="$(sw_vers -productVersion | cut -d. -f1)"
+[ "$macos_major" -ge 14 ] || die "Hearthmind needs macOS 14 (Sonoma) or newer."
+ram_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+info "macOS $(sw_vers -productVersion), $(sysctl -n machdep.cpu.brand_string), ${ram_gb} GB memory"
+
+# --- 2. Configuration --------------------------------------------------------
+# Defaults scale with memory; HM_* environment variables override; config.env persists choices.
+if   [ "$ram_gb" -ge 32 ]; then def_text="qwen3:30b"; def_image="x/flux2-klein:9b"
+elif [ "$ram_gb" -ge 24 ]; then def_text="qwen3:14b"; def_image="x/flux2-klein"
+elif [ "$ram_gb" -ge 16 ]; then def_text="qwen3:8b";  def_image="x/flux2-klein"
+else                            def_text="qwen3:4b";  def_image="none"
+fi
+
+mkdir -p "$HM_HOME/bin" "$HM_HOME/data" "$HM_LOGS" "$AGENTS_DIR"
+CONFIG="$HM_HOME/config.env"
+cfg_get() { [ -f "$CONFIG" ] && sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$CONFIG" | tail -1; }
+pick() { # pick VAR default -> env override, else saved value, else default
+  local env_val saved; env_val="$(printenv "$1" || true)"; saved="$(cfg_get "$1" || true)"
+  if [ -n "$env_val" ]; then echo "$env_val"; elif [ -n "$saved" ]; then echo "$saved"; else echo "$2"; fi
+}
+HM_TEXT_MODEL="$(pick HM_TEXT_MODEL "$def_text")"
+HM_IMAGE_MODEL="$(pick HM_IMAGE_MODEL "$def_image")"
+HM_WEBUI_PORT="$(pick HM_WEBUI_PORT 8765)"
+HM_OLLAMA_PORT="$(pick HM_OLLAMA_PORT 11435)"
+HM_OLLAMA_MODELS="$(pick HM_OLLAMA_MODELS "$HOME/.ollama/models")"
+HM_HTTPS_PROXY="$(pick HM_HTTPS_PROXY "${HTTPS_PROXY:-${https_proxy:-}}")"
+
+cat > "$CONFIG" <<EOF
+# Hearthmind configuration. Edit, then re-run the installer to apply.
+# HM_IMAGE_MODEL="none" disables image generation.
+# HM_HTTPS_PROXY is only needed if your network requires a proxy for downloads.
+HM_TEXT_MODEL="$HM_TEXT_MODEL"
+HM_IMAGE_MODEL="$HM_IMAGE_MODEL"
+HM_WEBUI_PORT="$HM_WEBUI_PORT"
+HM_OLLAMA_PORT="$HM_OLLAMA_PORT"
+HM_OLLAMA_MODELS="$HM_OLLAMA_MODELS"
+HM_HTTPS_PROXY="$HM_HTTPS_PROXY"
+EOF
+info "Text model:  $HM_TEXT_MODEL"
+info "Image model: $HM_IMAGE_MODEL"
+info "Chat:        http://127.0.0.1:$HM_WEBUI_PORT   (Ollama on port $HM_OLLAMA_PORT)"
+
+if [ -n "$HM_HTTPS_PROXY" ]; then export HTTPS_PROXY="$HM_HTTPS_PROXY" HTTP_PROXY="$HM_HTTPS_PROXY"; fi
+export NO_PROXY="localhost,127.0.0.1" no_proxy="localhost,127.0.0.1"
+
+our_pids() {
+  for a in ollama webui; do
+    launchctl print "gui/$UID_NUM/$AGENT_PREFIX.$a" 2>/dev/null | awk '$1 == "pid" {print $3}'
+  done
+}
+mine="$(our_pids)"
+for p in "$HM_WEBUI_PORT" "$HM_OLLAMA_PORT"; do
+  pid="$(lsof -tnP -iTCP:"$p" -sTCP:LISTEN 2>/dev/null | head -1 || true)"
+  if [ -n "$pid" ] && ! grep -qx "$pid" <<<"$mine"; then
+    die "Port $p is already used by '$(ps -o comm= -p "$pid")'. Re-run with HM_WEBUI_PORT=... or HM_OLLAMA_PORT=... set to a free port."
+  fi
+done
+
+# --- 3. uv (Python tooling), kept inside Hearthmind's own folder -------------
+export UV_TOOL_DIR="$HM_HOME/tools" UV_TOOL_BIN_DIR="$HM_HOME/bin" \
+       UV_PYTHON_INSTALL_DIR="$HM_HOME/python" UV_PYTHON_PREFERENCE=only-managed
+UV="$HM_HOME/bin/uv"
+if [ ! -x "$UV" ]; then
+  say "Installing uv"
+  curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$HM_HOME/bin" UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1 \
+    || die "Could not install uv."
+fi
+info "$("$UV" --version)"
+
+# --- 4. Open WebUI ------------------------------------------------------------
+WEBUI_PY="$HM_HOME/tools/open-webui/bin/python"
+current_webui="$("$WEBUI_PY" -c 'import importlib.metadata as m; print(m.version("open-webui"))' 2>/dev/null || true)"
+if [ "$current_webui" != "$OPENWEBUI_VERSION" ]; then
+  say "Installing Open WebUI $OPENWEBUI_VERSION (a few minutes the first time)"
+  nice -n 10 "$UV" tool install --force --python "$PYTHON_VERSION" "open-webui==$OPENWEBUI_VERSION" 2>&1 \
+    | grep -v -e 'is not on your PATH' -e '^ [+-] ' | tail -3
+else
+  info "Open WebUI $OPENWEBUI_VERSION already installed"
+fi
+
+# --- 5. Ollama ----------------------------------------------------------------
+OLLAMA="$HM_HOME/ollama/ollama"
+current_ollama="$("$OLLAMA" --version 2>/dev/null | awk '{print $NF}' || true)"
+if [ "$current_ollama" != "$OLLAMA_VERSION" ]; then
+  say "Installing Ollama $OLLAMA_VERSION"
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/hm-ollama.XXXXXX")"
+  curl -fL --progress-bar -o "$tmp/ollama-darwin.tgz" \
+    "https://github.com/ollama/ollama/releases/download/v$OLLAMA_VERSION/ollama-darwin.tgz"
+  echo "$OLLAMA_SHA256  $tmp/ollama-darwin.tgz" | shasum -a 256 -c - >/dev/null || die "Ollama download failed its checksum."
+  mkdir -p "$tmp/ollama"; tar -xzf "$tmp/ollama-darwin.tgz" -C "$tmp/ollama"
+  launchctl bootout "gui/$UID_NUM/$AGENT_PREFIX.ollama" 2>/dev/null || true
+  rm -rf "$HM_HOME/ollama"; mv "$tmp/ollama" "$HM_HOME/ollama"; rm -rf "$tmp"
+else
+  info "Ollama $OLLAMA_VERSION already installed"
+fi
+
+# --- 6. Runtime scripts -----------------------------------------------------------
+say "Installing background services"
+for f in env.sh run-ollama.sh run-webui.sh start-services.sh; do
+  install -m 755 "$SRC/runtime/$f" "$HM_HOME/bin/$f"
+done
+install -m 644 "$SRC/scripts/configure.py" "$HM_HOME/bin/configure.py"
+[ -f "$HM_HOME/data/.webui_secret_key" ] || (umask 077; openssl rand -hex 32 > "$HM_HOME/data/.webui_secret_key")
+
+write_agent() { # label script logfile
+  cat > "$AGENTS_DIR/$1.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$1</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>$HM_HOME/bin/$2</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>20</integer>
+  <key>StandardOutPath</key><string>$HM_LOGS/$3</string>
+  <key>StandardErrorPath</key><string>$HM_LOGS/$3</string>
+</dict>
+</plist>
+EOF
+}
+reload_agent() {
+  launchctl bootout "gui/$UID_NUM/$1" 2>/dev/null || true
+  for _ in 1 2 3 4 5; do launchctl print "gui/$UID_NUM/$1" >/dev/null 2>&1 || break; sleep 1; done
+  launchctl bootstrap "gui/$UID_NUM" "$AGENTS_DIR/$1.plist"
+}
+write_agent "$AGENT_PREFIX.ollama" run-ollama.sh ollama.log
+write_agent "$AGENT_PREFIX.webui"  run-webui.sh  webui.log
+
+reload_agent "$AGENT_PREFIX.ollama"
+for _ in $(seq 1 60); do curl -s --noproxy '*' -m 2 "http://127.0.0.1:$HM_OLLAMA_PORT/api/version" >/dev/null && break; sleep 1; done
+curl -s --noproxy '*' -m 2 "http://127.0.0.1:$HM_OLLAMA_PORT/api/version" >/dev/null \
+  || die "Ollama did not start. See $HM_LOGS/ollama.log"
+info "Ollama is running"
+
+# Seed the embedding model Open WebUI needs from an existing cache, if there is one.
+hf_model="models--sentence-transformers--all-MiniLM-L6-v2"
+if [ ! -d "$HM_HOME/cache/huggingface/hub/$hf_model" ] && [ -d "$HOME/.cache/huggingface/hub/$hf_model" ]; then
+  mkdir -p "$HM_HOME/cache/huggingface/hub"
+  cp -R "$HOME/.cache/huggingface/hub/$hf_model" "$HM_HOME/cache/huggingface/hub/"
+fi
+reload_agent "$AGENT_PREFIX.webui"
+
+# --- 7. Models (downloads in parallel with Open WebUI's first start) --------------
+say "Downloading models (this is the long part: several GB)"
+for m in "$HM_TEXT_MODEL" "$HM_IMAGE_MODEL"; do
+  [ "$m" = none ] && continue
+  info "$m"
+  OLLAMA_HOST="127.0.0.1:$HM_OLLAMA_PORT" "$OLLAMA" pull "$m" || die "Could not download model $m"
+done
+
+# --- 8. Wait for Open WebUI, then configure it ------------------------------------
+say "Starting the chat server (the very first start can take several minutes)"
+start=$(date +%s); next=30
+until [ "$(curl -s --noproxy '*' -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$HM_WEBUI_PORT/health")" = 200 ]; do
+  elapsed=$(( $(date +%s) - start ))
+  [ "$elapsed" -gt 1800 ] && die "Open WebUI did not start within 30 minutes. See $HM_LOGS/webui.log"
+  if [ "$elapsed" -ge "$next" ]; then info "still starting (${elapsed}s)…"; next=$(( next + 30 )); fi
+  sleep 2
+done
+info "Chat server is running"
+
+say "Configuring Open WebUI"
+HM_WEBUI_PORT="$HM_WEBUI_PORT" HM_OLLAMA_PORT="$HM_OLLAMA_PORT" HM_TEXT_MODEL="$HM_TEXT_MODEL" \
+HM_IMAGE_MODEL="$HM_IMAGE_MODEL" "$WEBUI_PY" "$HM_HOME/bin/configure.py"
+
+# --- 9. The Hearthmind app ----------------------------------------------------------
+say "Installing Hearthmind.app"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/hm-app.XXXXXX")"
+got_app=""
+ref="${HEARTHMIND_REF:-}"
+if [ -z "${HM_BUILD_APP:-}" ] && [[ "$ref" == v* ]]; then
+  base="https://github.com/$REPO/releases/download/$ref"
+  if curl -fsSL -o "$tmp/Hearthmind.zip" "$base/Hearthmind-macos-arm64.zip" \
+     && curl -fsSL -o "$tmp/Hearthmind.zip.sha256" "$base/Hearthmind-macos-arm64.zip.sha256"; then
+    (cd "$tmp" && echo "$(awk '{print $1}' Hearthmind.zip.sha256)  Hearthmind.zip" | shasum -a 256 -c - >/dev/null) \
+      || die "Hearthmind.app download failed its checksum."
+    ditto -xk "$tmp/Hearthmind.zip" "$tmp/unzipped"
+    got_app="$tmp/unzipped/Hearthmind.app"
+    info "Downloaded prebuilt app ($ref)"
+  fi
+fi
+if [ -z "$got_app" ]; then
+  xcrun --find swiftc >/dev/null 2>&1 || die "No prebuilt app for '${ref:-local checkout}' and no Swift compiler. Install a release: HEARTHMIND_REF=<tag>."
+  info "Building from source"
+  HM_APP_OUT="$tmp/Hearthmind.app" /bin/bash "$SRC/app/build.sh" >/dev/null
+  got_app="$tmp/Hearthmind.app"
+fi
+osascript -e 'tell application "Hearthmind" to quit' >/dev/null 2>&1 || true
+mkdir -p "$HOME/Applications"; rm -rf "$HM_APP"; ditto "$got_app" "$HM_APP"; rm -rf "$tmp"
+xattr -dr com.apple.quarantine "$HM_APP" 2>/dev/null || true
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$HM_APP" || true
+info "Installed $HM_APP"
+
+say "Done! Hearthmind is ready."
+info "Open it any time from ~/Applications/Hearthmind.app (or Spotlight: \"Hearthmind\")."
+info "Settings: $CONFIG    Logs: $HM_LOGS"
+[ -n "${HM_NO_OPEN:-}" ] || open "$HM_APP"

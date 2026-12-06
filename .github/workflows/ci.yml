@@ -1,0 +1,25 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -x install.sh uninstall.sh scripts/setup.sh runtime/*.sh app/build.sh
+      - name: python syntax
+        run: python3 -m py_compile scripts/configure.py
+
+  build-app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Hearthmind.app
+        run: HM_APP_OUT="$RUNNER_TEMP/Hearthmind.app" HM_VERSION=ci ./app/build.sh
