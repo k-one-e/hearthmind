@@ -29,6 +29,12 @@ done
 
 say "Removing the app and its tools"
 rm -rf "$HOME/Applications/Hearthmind.app" "$HOME/Library/Logs/Hearthmind"
+# The app's own WebKit storage, caches and window state.
+BUNDLE_ID="io.github.k-one-e.hearthmind"
+rm -rf "$HOME/Library/Caches/$BUNDLE_ID" "$HOME/Library/WebKit/$BUNDLE_ID" \
+       "$HOME/Library/HTTPStorages/$BUNDLE_ID"* "$HOME/Library/Saved Application State/$BUNDLE_ID.savedState"
+defaults delete "$BUNDLE_ID" >/dev/null 2>&1 || true
+rm -f "$HOME/Library/Preferences/$BUNDLE_ID.plist"
 if [ -n "$ALL" ]; then
   rm -rf "$HM_HOME"
   say "Removed everything, including chats and settings"
