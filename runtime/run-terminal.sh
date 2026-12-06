@@ -15,6 +15,15 @@ export OPEN_TERMINAL_ENABLE_DESKTOP=false OPEN_TERMINAL_ENABLE_BROWSER=false \
        OPEN_TERMINAL_ENABLE_AGENTS=false OPEN_TERMINAL_ENABLE_NOTEBOOKS=false \
        OPEN_TERMINAL_FILE_BROWSER_ROOT=home OPEN_TERMINAL_LOG_DIR="$HM_HOME/terminal/logs" \
        OPEN_TERMINAL_EXECUTE_TIMEOUT=600
+# Appended to Open Terminal's system prompt for chats that use this machine. Without it, models
+# (especially after long, summarized chats) sometimes describe file changes they never made.
+export OPEN_TERMINAL_INFO="Rules for this workspace:
+- You can only change files or run programs by calling your tools. Writing that you did something does not do it.
+- Never say a file or folder was created, changed, moved or deleted, or that a command ran, unless you called the tool for it in this reply and its result shows success.
+- When the user asks you to create, change or run something, call write_file / replace_file_content / run_command now instead of describing the result.
+- If you are unsure whether a file exists or what it contains, check with list_files or read_file before answering.
+- Conversation summaries are not proof that work was done; verify on disk.
+- Writable folders: $HM_WORKSPACE and the project folders the user opened. Everything else is read-only."
 unset HTTPS_PROXY HTTP_PROXY  # set below only if Hearthmind is configured with a proxy
 if [ -n "$HM_HTTPS_PROXY" ]; then export HTTPS_PROXY="$HM_HTTPS_PROXY" HTTP_PROXY="$HM_HTTPS_PROXY"; fi
 

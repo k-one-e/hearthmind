@@ -233,23 +233,53 @@ def configure_tool_approvals():
     log(f"Tool approvals: {'ask before risky actions' if mode == 'auto' else 'off'}")
 
 
+COMPACTION_PROMPT = """### Task:
+Summarize the conversation history that will be compacted out of the active chat context.
+
+### Instructions:
+- Preserve key decisions, user preferences, and constraints.
+- Preserve the current task state, unresolved questions, and next steps.
+- Be factual and specific. Do not invent details.
+- Keep two lists strictly apart:
+  1. "Done (verified by tool results)": only actions whose tool result in the messages shows success,
+     with full file paths and commands. If no tool result confirms it, it does not belong here.
+  2. "Only discussed or claimed, not verified": plans, code shown in chat, and anything the assistant
+     said it did without a matching successful tool call.
+- Note that the assistant can only change files by calling tools, and must verify the current state
+  on disk (list_files / read_file) instead of trusting this summary.
+- Keep the summary concise, but complete enough for the assistant to continue without the removed messages.
+
+### Previous Summary:
+{{PREVIOUS_SUMMARY}}
+
+### Messages Being Compacted:
+{{COMPACTED_MESSAGES}}
+
+### Recent Messages Kept In Context:
+{{RECENT_MESSAGES}}"""
+
+
 def configure_context():
     """Keep long chats within the model's context window (see HM_CONTEXT_LENGTH)."""
     ctx = int(os.environ.get("HM_CONTEXT_LENGTH") or 32768)
-    threshold = int(ctx * 0.6)  # leave room for the reply, the system prompt and tool definitions
+    # Compacting replaces real tool calls with a summary, which can lead models to "remember" work
+    # they never did, so compact late (75 %) and keep half of the conversation verbatim.
+    threshold = int(ctx * 0.75)
     cfg = call("GET", f"{WEBUI}/api/v1/chats/config")
     want = dict(cfg)
     want.update(
-        ENABLE_CONTEXT_COMPACTION=True,          # summarize older messages near the limit
+        ENABLE_CONTEXT_COMPACTION=True,
         CONTEXT_COMPACTION_TOKEN_THRESHOLD=threshold,
         CONTEXT_COMPACTION_TOKEN_CAP=threshold,
-        CONTEXT_COMPACTION_RETENTION_PERCENTAGE=40,
+        CONTEXT_COMPACTION_RETENTION_PERCENTAGE=50,
+        CONTEXT_COMPACTION_PROMPT_TEMPLATE=COMPACTION_PROMPT,
     )
     if want != cfg:
         call("POST", f"{WEBUI}/api/v1/chats/config", want)
 
-    # One huge tool result (a big file, a long log, a web page) is cut, with a note for the model.
-    max_chars = threshold  # about a quarter of the window, at ~4 characters per token
+    # One huge tool result (a big file, a long log, a web page) is cut, with a note for the model;
+    # web pages etc. are saved in full on the machine so the agent can read more if needed.
+    max_chars = 12000 if ctx >= 32768 else 6000  # roughly 3,000 / 1,500 tokens
     admin = call("GET", f"{WEBUI}/api/v1/auths/admin/config")
     if admin.get("TOOL_OUTPUT_MAX_CHARS") != max_chars:
         admin["TOOL_OUTPUT_MAX_CHARS"] = max_chars
