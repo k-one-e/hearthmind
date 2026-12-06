@@ -217,6 +217,22 @@ def configure_coding_agent():
     log(f"Coding agent: {'works in ' + workspace if coding else 'off'}")
 
 
+def configure_tool_approvals():
+    """Ask before risky tool calls: in 'auto' mode the model flags calls that change things."""
+    mode = os.environ.get("HM_APPROVALS", "auto")
+    cfg = call("GET", f"{WEBUI}/api/v1/chats/config")
+    want = dict(cfg)
+    want.update(
+        ENABLE_TOOL_PERMISSIONS=mode == "auto",
+        ENABLE_TOOL_PERMISSIONS_AUTO=mode == "auto",
+        TOOL_PERMISSIONS_AUTO_ENGINE="",   # the chat model labels its own calls; no external reviewer
+        ENABLE_TOOL_CALL_LABELS=True,      # readable descriptions of what each tool call does
+    )
+    if want != cfg:
+        call("POST", f"{WEBUI}/api/v1/chats/config", want)
+    log(f"Tool approvals: {'ask before risky actions' if mode == 'auto' else 'off'}")
+
+
 def main():
     global token
     try:
@@ -245,6 +261,7 @@ def main():
         configure_voice()
         configure_web_search()
         configure_coding_agent()
+        configure_tool_approvals()
         log("Open WebUI configured")
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(signature)

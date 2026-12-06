@@ -72,6 +72,7 @@ HM_STT_MODEL="$(pick HM_STT_MODEL "$def_stt")"
 HM_CODING="$(pick HM_CODING on)"
 HM_TERMINAL_PORT="$(pick HM_TERMINAL_PORT 11437)"
 HM_WORKSPACE="$(pick HM_WORKSPACE "$HOME/Hearthmind")"
+HM_APPROVALS="$(pick HM_APPROVALS auto)"
 
 # Interactive model menu. Reads from /dev/tty so it also works with `curl ... | bash`.
 # Skipped when there is no terminal, with HM_NONINTERACTIVE=1, or when HM_*_MODEL is set.
@@ -187,6 +188,7 @@ cat > "$CONFIG" <<EOF
 # HM_VOICE="off" disables spoken replies; HM_STT_MODEL is the Whisper model for speech recognition.
 # HM_SEARCH="off" disables web search; HM_SEARCH_DEFAULT="off" leaves it switched off in new chats.
 # HM_CODING="off" removes the coding agent; HM_WORKSPACE is the only folder it may change.
+# HM_APPROVALS="auto" asks before risky tool calls (switchable per chat in the + menu); "off" never asks.
 # HM_HTTPS_PROXY is only needed if your network requires a proxy for downloads.
 HM_TEXT_MODEL="$HM_TEXT_MODEL"
 HM_IMAGE_MODEL="$HM_IMAGE_MODEL"
@@ -196,6 +198,7 @@ HM_SEARCH="$HM_SEARCH"
 HM_SEARCH_DEFAULT="$HM_SEARCH_DEFAULT"
 HM_CODING="$HM_CODING"
 HM_WORKSPACE="$HM_WORKSPACE"
+HM_APPROVALS="$HM_APPROVALS"
 HM_WEBUI_PORT="$HM_WEBUI_PORT"
 HM_OLLAMA_PORT="$HM_OLLAMA_PORT"
 HM_VOICE_PORT="$HM_VOICE_PORT"
@@ -208,6 +211,7 @@ info "Image model: $HM_IMAGE_MODEL"
 info "Voice:       speech recognition $HM_STT_MODEL, spoken replies $HM_VOICE (English / German / Persian)"
 info "Web search:  $HM_SEARCH_ENGINE$([ "$HM_SEARCH_ENGINE" != off ] && [ "$HM_SEARCH_DEFAULT" = on ] && echo ", on in new chats")"
 info "Coding:      $([ "$HM_CODING" = on ] && echo "agent works in $HM_WORKSPACE (sandboxed)" || echo off)"
+info "Approvals:   $([ "$HM_APPROVALS" = auto ] && echo "asks before risky actions" || echo "never asks")"
 info "Chat:        http://127.0.0.1:$HM_WEBUI_PORT   (Ollama on port $HM_OLLAMA_PORT)"
 
 if [ -n "$HM_HTTPS_PROXY" ]; then export HTTPS_PROXY="$HM_HTTPS_PROXY" HTTP_PROXY="$HM_HTTPS_PROXY"; fi
@@ -437,7 +441,7 @@ export HM_HOME
 HM_WEBUI_PORT="$HM_WEBUI_PORT" HM_OLLAMA_PORT="$HM_OLLAMA_PORT" HM_TEXT_MODEL="$HM_TEXT_MODEL" \
 HM_IMAGE_MODEL="$HM_IMAGE_MODEL" HM_VOICE="$HM_VOICE" HM_VOICE_PORT="$HM_VOICE_PORT" HM_STT_MODEL="$HM_STT_MODEL" \
 HM_SEARCH_ENGINE="$HM_SEARCH_ENGINE" HM_SEARCH_DEFAULT="$HM_SEARCH_DEFAULT" HM_TAVILY_KEY_FILE="$TAVILY_KEY_FILE" \
-HM_CODING="$HM_CODING" HM_TERMINAL_PORT="$HM_TERMINAL_PORT" HM_WORKSPACE="$HM_WORKSPACE" \
+HM_CODING="$HM_CODING" HM_TERMINAL_PORT="$HM_TERMINAL_PORT" HM_WORKSPACE="$HM_WORKSPACE" HM_APPROVALS="$HM_APPROVALS" \
   "$WEBUI_PY" "$HM_HOME/bin/configure.py"
 
 # From now on, react to models added or removed in the app.
