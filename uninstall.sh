@@ -39,7 +39,7 @@ if [ -n "$ALL" ]; then
   rm -rf "$HM_HOME"
   say "Removed everything, including chats and settings"
 else
-  find "$HM_HOME" -mindepth 1 -maxdepth 1 ! -name data ! -name config.env -exec rm -rf {} + 2>/dev/null || true
+  find "$HM_HOME" -mindepth 1 -maxdepth 1 ! -name data ! -name config.env ! -name project-folders -exec rm -rf {} + 2>/dev/null || true
   say "Kept your chats and settings in: $HM_HOME"
   echo "    (re-installing picks them up again; delete them with: rm -rf \"$HM_HOME\")"
 fi

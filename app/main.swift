@@ -127,7 +127,116 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
         ])
+        // Projects: folders the coding agent may change. Rebuilt each time it opens.
+        let projects = NSMenuItem()
+        projects.submenu = NSMenu(title: "Projects")
+        projects.submenu?.delegate = self
+        main.insertItem(projects, at: 3)
         NSApp.mainMenu = main
+    }
+
+    // MARK: Project folders (writable for the coding agent; see runtime/run-terminal.sh)
+
+    let projectsFile = supportDir.appendingPathComponent("project-folders")
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    var workspace: String {
+        var path = home + "/Hearthmind"
+        if let text = try? String(contentsOf: supportDir.appendingPathComponent("config.env"), encoding: .utf8) {
+            for line in text.split(separator: "\n") where line.hasPrefix("HM_WORKSPACE=") {
+                let v = line.dropFirst("HM_WORKSPACE=".count).trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+                if !v.isEmpty { path = v }
+            }
+        }
+        return path
+    }
+
+    func loadProjects() -> [String] {
+        let text = (try? String(contentsOf: projectsFile, encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    }
+
+    func saveProjects(_ list: [String]) {
+        try? (list.joined(separator: "\n") + "\n").write(to: projectsFile, atomically: true, encoding: .utf8)
+        // Restart the agent's terminal so its sandbox picks up the new folder list.
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.arguments = ["kickstart", "-k", "gui/\(getuid())/io.github.k-one-e.hearthmind.terminal"]
+        try? p.run()
+    }
+
+    /// Why a folder can't be a project folder, or nil if it can.
+    func projectRejection(_ path: String) -> String? {
+        if path == home { return "Your whole home folder can't be opened; choose a project folder inside it." }
+        if !path.hasPrefix(home + "/") { return "Choose a folder inside your home folder." }
+        if path == home + "/Library" || path.hasPrefix(home + "/Library/") { return "Folders in Library can't be opened." }
+        if path.contains("\"") || path.contains("\\") { return "Folder names with quotes or backslashes aren't supported." }
+        return nil
+    }
+
+    @objc func openProjectFolder(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Open"
+        panel.message = "Choose a project folder. The AI coding agent will be able to create, change and delete files in it."
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            let path = url.standardizedFileURL.path
+            let alert = NSAlert()
+            if let reason = self.projectRejection(path) {
+                alert.messageText = "Can't open this folder"
+                alert.informativeText = reason
+                alert.beginSheetModal(for: self.window)
+                return
+            }
+            var list = self.loadProjects()
+            if !list.contains(path) && path != self.workspace {
+                list.append(path)
+                self.saveProjects(list)
+            }
+            alert.messageText = "“\(url.lastPathComponent)” is now a project folder"
+            alert.informativeText = "In a chat, select the Hearthmind machine, then choose this folder with the folder button next to it. The agent can change files here."
+            alert.beginSheetModal(for: self.window)
+        }
+    }
+
+    @objc func showProjectInFinder(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String else { return }
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
+    }
+
+    @objc func removeProject(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String else { return }
+        saveProjects(loadProjects().filter { $0 != path })
+    }
+}
+
+extension AppDelegate: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu.title == "Projects" else { return }
+        menu.removeAllItems()
+        let open = NSMenuItem(title: "Open Project Folder…", action: #selector(openProjectFolder(_:)), keyEquivalent: "o")
+        menu.addItem(open)
+        menu.addItem(.separator())
+        let header = NSMenuItem(title: "Folders the agent can change", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        for path in [workspace] + loadProjects() {
+            let name = path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+            let entry = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            let show = NSMenuItem(title: "Show in Finder", action: #selector(showProjectInFinder(_:)), keyEquivalent: "")
+            show.representedObject = path
+            sub.addItem(show)
+            if path != workspace {
+                let remove = NSMenuItem(title: "Remove from Hearthmind", action: #selector(removeProject(_:)), keyEquivalent: "")
+                remove.representedObject = path
+                sub.addItem(remove)
+            }
+            entry.submenu = sub
+            menu.addItem(entry)
+        }
     }
 
     // MARK: Navigation: keep the chat inside, open everything else in the default browser

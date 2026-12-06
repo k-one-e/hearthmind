@@ -7,9 +7,11 @@
 
 ;; Writes inside your home folder are blocked ...
 (deny file-write* (subpath (param "HOME")))
-;; ... except for these.
+;; ... except for these. Project folders opened in the app are inserted at the marker below,
+;; before the secrets rules, so those rules still win for any folder.
 (allow file-write*
   (subpath (param "WORKSPACE"))
+  ;; @PROJECT_FOLDERS@
   (subpath (param "STATE"))
   (subpath (string-append (param "HOME") "/.cache"))
   (subpath (string-append (param "HOME") "/.npm"))
