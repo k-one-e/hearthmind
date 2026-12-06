@@ -36,12 +36,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         configValue("HM_EDITOR") != "off" && FileManager.default.fileExists(atPath: editorPasswordFile.path)
     }
 
-    func makeWebView() -> WKWebView {
+    func makeWebView(editor: Bool = false) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         // Voice mode plays spoken replies without a click on each one.
         config.mediaTypesRequiringUserActionForPlayback = []
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        if editor {
+            // WebKit clips VS Code's menu bar dropdowns to the 35 px title bar, so they open but stay
+            // invisible. Letting the title bar overflow makes them draw normally.
+            let css = """
+            .monaco-workbench .part.titlebar, .monaco-workbench .part.titlebar > .titlebar-container,
+            .monaco-workbench .part.titlebar .menubar,
+            .monaco-workbench .split-view-view:has(> .part.titlebar) { overflow: visible !important; }
+            .monaco-workbench .split-view-view:has(> .part.titlebar) { z-index: 2550 !important; }
+            """
+            let js = "(() => { const s = document.createElement('style'); s.textContent = `\(css)`; (document.head || document.documentElement).appendChild(s); })();"
+            config.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -54,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
         webView = makeWebView()
         webView.allowsBackForwardNavigationGestures = true
-        editorView = makeWebView()
+        editorView = makeWebView(editor: true)
 
         splitView = NSSplitView()
         splitView.isVertical = true
